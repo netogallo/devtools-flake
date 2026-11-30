@@ -72,25 +72,28 @@ if [ "$run" = "true" ]; then
   # the workspace appears owned by the container's user inside the
   # container. The mount is created as root so that the container's
   # mapped users can traverse it; a trap unmounts it on exit.
+  #
+  # bindfs, fusermount and mountpoint are store paths from nixpkgs (see
+  # sandbox/setup.nix), so they are always available regardless of what
+  # is installed on the host.
   host_uid=$(stat -c %u .)
 
-  # Todo: the bindfs and fuseusermount should always be available as
-  #   they should come from nixpkgs.
-  if ! command -v bindfs >/dev/null 2>&1; then
-    echo "Error: 'bindfs' is required to mount the workspace into the container." >&2
-    echo "       Install it (and fuse) on the host before launching the sandbox." >&2
-    exit 1
-  fi
-  if ! command -v fusermount >/dev/null 2>&1; then
-    echo "Error: 'fusermount' is required to unmount the workspace bindfs mount." >&2
-    exit 1
+  # If a previous launch left the workspace mounted (for example the
+  # script was re-run after the container exited without the EXIT trap
+  # firing, or the process was killed), the bindfs mount at
+  # 'container-workspace-dir' would already be present. A second
+  # 'bindfs' call on the same mountpoint fails with EBUSY, so unmount
+  # any stale mount first. The check is best-effort: if the path is not
+  # a mountpoint nothing happens, and unmount failures are ignored
+  # (the bindfs call below will surface a real error if the mountpoint
+  # is still busy for a different reason).
+  if ${mountpoint} -q "${container-workspace-dir}" 2>/dev/null; then
+    sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true
   fi
 
-  # Todo: the script does not check if the mount has already happened. Would this
-  #   be an issue if the script is re-run without unmounting?
   mkdir -p "${container-workspace-dir}"
-  sudo bindfs --map="$host_uid/${mapped-user-uid}" "$PWD" "${container-workspace-dir}"
-  trap 'sudo fusermount -u "${container-workspace-dir}" 2>/dev/null || true' EXIT
+  sudo ${bindfs} --map="$host_uid/${mapped-user-uid}" "$PWD" "${container-workspace-dir}"
+  trap 'sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true' EXIT
 
   # The container needs ip forwarding to reach the network
   # through the host.

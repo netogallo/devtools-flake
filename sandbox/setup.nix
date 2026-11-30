@@ -352,6 +352,13 @@ let
     bash = pkgs.bash;
     docopts = pkgs.docopts;
     nspawn = lib.getExe nixos.config.system.build.nspawn;
+    # bindfs and fusermount are pulled from nixpkgs (rather than looked
+    # up on the host PATH) so the launcher is self-contained and does
+    # not depend on the host having fuse/bindfs installed. 'fusermount3'
+    # matches the fuse3 backend used by bindfs.
+    bindfs = lib.getExe pkgs.bindfs;
+    fusermount = lib.getExe' pkgs.fuse3 "fusermount3";
+    mountpoint = lib.getExe' pkgs.util-linux "mountpoint";
   });
 
   # Integration test: boot the sandbox container inside a NixOS test
@@ -370,6 +377,11 @@ let
     (c: if builtins.match "[A-Za-z0-9_]" c != null then c else "_")
     sandbox-name;
 
+  # The host-side directory bind-mounted into the container as the
+  # workspace during the integration test. Kept under /tmp so it is
+  # writable in the build sandbox.
+  workspace-host-dir = "/tmp/sandbox-${sandbox-name}-workspace";
+
   sandbox-test = pkgs.testers.runNixOSTest {
     name = "sandbox-${sandbox-name}";
     containers.${sandbox-name} = {
@@ -384,14 +396,40 @@ let
             "cgroups"
           ];
         };
+        # Bind a host directory as the container's workspace so the
+        # writability check below exercises the same path the real
+        # launch exposes ('workspace-root' = /var/workspace). The host
+        # directory is created by the test script (see 'testScript')
+        # before the container boots. The test path runs with
+        # '--private-users=no' (the nspawn-container build-sandbox
+        # default), so no uid remapping is done here; the directory is
+        # made world-writable so the container's 'nixos' user (uid
+        # 'user.uid') can write to it regardless of the host uid that
+        # owns it.
+        virtualisation.systemd-nspawn.options = [
+          "--bind=${workspace-host-dir}:${workspace-root}"
+        ];
       };
     };
-    # Todo: extend the test so it checks that the 'workspace' directory
-    #   is writable by the container.
     testScript = ''
+      import os
+
+      # Create the host-side workspace directory before the container
+      # boots, so the bind mount above has a target. World-writable so
+      # the container's 'nixos' user can write to it under the test
+      # path's '--private-users=no' mapping.
+      os.makedirs("${workspace-host-dir}", exist_ok=True)
+      os.chmod("${workspace-host-dir}", 0o777)
+
       ${machine-var}.start()
       with subtest("the sandbox container boots to multi-user.target"):
           ${machine-var}.wait_for_unit("multi-user.target")
+      with subtest("the workspace directory is writable by the container user"):
+          # 'runuser' runs the command as the 'nixos' user, verifying
+          # that the workspace bind mount is writable by the account
+          # that actually uses it inside the container.
+          ${machine-var}.succeed("runuser -u ${user-name} -- touch ${workspace-root}/probe")
+          ${machine-var}.succeed("test -f ${workspace-root}/probe")
       with subtest("the sandbox container shuts down cleanly"):
           ${machine-var}.shutdown()
     '';
