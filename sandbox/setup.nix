@@ -84,6 +84,12 @@ let
   container-config = stable-config-path;
   container-root-dir = "${container-config}/root";
 
+  # Todo: The workspace (cwd) should be moutned to this
+  #   directory using bindfs. Use the "--map" option to
+  #   set ownership of this directory to the mapped container
+  #   user.
+  container-workspace-dir = "${container-config}/workspace";
+
   # The container's home directory is kept outside of the root
   # filesystem so that it survives container rebuilds. The launch
   # script ensures it exists before booting (see 'launch-sandbox').
@@ -208,6 +214,11 @@ let
   # NixOS test framework provides its own root directory and nspawn
   # options for test containers, so these are not part of
   # 'container-module'.
+  # Todo: The nspawn container should be launched with the "--private-users"
+  #   option in order to further harden security. A configuration option
+  #   should be defined in the sandbox/config.nix which defines the base
+  #   user id, by default set to 31415. Users in the nspawn container
+  #   should be mapped to new users using this value as base.
   host-launch-module = {
     nixpkgs.hostPlatform = host-system;
 
@@ -222,6 +233,10 @@ let
     # over the home bind for that subtree.
     virtualisation.systemd-nspawn.options = [
       "--bind=${container-home-dir}:/home/${user-name}"
+      # Todo: instead of directly mounting the workspace,
+      #   use "bindfs" to mount the current directory to
+      #   container-workspace-dir and map ownership to
+      #   the container's private user.
       "--bind=.:${workspace-root}"
     ];
 
