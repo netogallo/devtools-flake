@@ -386,6 +386,8 @@ let
         };
       };
     };
+    # Todo: extend the test so it checks that the 'workspace' directory
+    #   is writable by the container.
     testScript = ''
       ${machine-var}.start()
       with subtest("the sandbox container boots to multi-user.target"):

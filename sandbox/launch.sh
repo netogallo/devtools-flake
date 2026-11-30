@@ -73,6 +73,9 @@ if [ "$run" = "true" ]; then
   # container. The mount is created as root so that the container's
   # mapped users can traverse it; a trap unmounts it on exit.
   host_uid=$(stat -c %u .)
+
+  # Todo: the bindfs and fuseusermount should always be available as
+  #   they should come from nixpkgs.
   if ! command -v bindfs >/dev/null 2>&1; then
     echo "Error: 'bindfs' is required to mount the workspace into the container." >&2
     echo "       Install it (and fuse) on the host before launching the sandbox." >&2
@@ -82,6 +85,9 @@ if [ "$run" = "true" ]; then
     echo "Error: 'fusermount' is required to unmount the workspace bindfs mount." >&2
     exit 1
   fi
+
+  # Todo: the script does not check if the mount has already happened. Would this
+  #   be an issue if the script is re-run without unmounting?
   mkdir -p "${container-workspace-dir}"
   sudo bindfs --map="$host_uid/${mapped-user-uid}" "$PWD" "${container-workspace-dir}"
   trap 'sudo fusermount -u "${container-workspace-dir}" 2>/dev/null || true' EXIT
