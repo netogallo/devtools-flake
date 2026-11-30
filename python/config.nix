@@ -176,11 +176,10 @@ let
       # 'opencode' app.
       application = pkgs:
         let
-          # Todo: this fails because tikal requires a nixpkgs
-          #   override which is only applied to the flake (see flake.nix)
-          #   but not to this nixos configuration. Fix by adding the
-          #   override. Hoever this must be done in the sandbox module
-          #   in order to make tikal available to all sandbox modules.
+          # 'pkgs.tikal' is available here because the sandbox module
+          # (sandbox/setup.nix) applies the tikal-prelude overlay to the
+          # container's nixpkgs instance, mirroring the overlay applied
+          # at the flake level (see flakeModule.nix).
           inherit (pkgs.tikal.prelude.template) template;
           python-env = config.python-instance pkgs;
         in

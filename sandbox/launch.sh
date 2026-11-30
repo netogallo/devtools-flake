@@ -53,9 +53,38 @@ if [ "$run" = "true" ]; then
 
   # The container keeps the user's home directory outside of the
   # root filesystem so that it survives rebuilds; make sure it
-  # exists before booting (the home bind mount below would
-  # otherwise fail).
+  # exists before booting (the home bind mount below would otherwise
+  # fail). Because the container runs with '--private-users', the
+  # home directory must be owned (on the host) by the container's
+  # mapped uid ('private-users-base + user-uid') for the container's
+  # user to see it as its own inside the user namespace; chown it
+  # accordingly. The chown is idempotent and only touches the
+  # directory itself (files created by the container are already
+  # owned by the mapped uid).
   mkdir -p "${container-home-dir}"
+  sudo chown ${mapped-user-uid}:${mapped-user-gid} "${container-home-dir}"
+
+  # The workspace is exposed to the container through a bindfs mount
+  # at 'container-workspace-dir' (then bind-mounted into the container
+  # as 'workspace-root' by the nspawn options). bindfs' '--map' option
+  # rewrites the host uid owning the launch directory to the
+  # container's mapped uid, so that combined with '--private-users'
+  # the workspace appears owned by the container's user inside the
+  # container. The mount is created as root so that the container's
+  # mapped users can traverse it; a trap unmounts it on exit.
+  host_uid=$(stat -c %u .)
+  if ! command -v bindfs >/dev/null 2>&1; then
+    echo "Error: 'bindfs' is required to mount the workspace into the container." >&2
+    echo "       Install it (and fuse) on the host before launching the sandbox." >&2
+    exit 1
+  fi
+  if ! command -v fusermount >/dev/null 2>&1; then
+    echo "Error: 'fusermount' is required to unmount the workspace bindfs mount." >&2
+    exit 1
+  fi
+  mkdir -p "${container-workspace-dir}"
+  sudo bindfs --map="$host_uid/${mapped-user-uid}" "$PWD" "${container-workspace-dir}"
+  trap 'sudo fusermount -u "${container-workspace-dir}" 2>/dev/null || true' EXIT
 
   # The container needs ip forwarding to reach the network
   # through the host.
@@ -63,7 +92,9 @@ if [ "$run" = "true" ]; then
     echo "Warning: ip forwarding is not active on the host." >&2
     echo "Run '$0 setup nat activate' to configure the host system." >&2
   fi
-  exec sudo ${nspawn}
+  # Do not 'exec' nspawn: the EXIT trap above must run after the
+  # container shuts down to unmount the bindfs workspace.
+  sudo ${nspawn}
 fi
 
 if [ "$setup" = "true" ]; then

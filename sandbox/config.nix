@@ -123,6 +123,43 @@ let
             ];
         '';
       };
+
+      # systemd-nspawn's '--private-users' mapping hardens the
+      # container by running it inside its own user namespace: every
+      # uid/gid used inside the container is mapped to a distinct,
+      # non-overlapping range of host uids/gids. The mapping starts at
+      # 'private-users.base-uid' and spans 65536 entries, so the
+      # container's root (uid 0) maps to 'base-uid' on the host and the
+      # container's user (see 'user.uid') maps to
+      # 'base-uid + user.uid'.
+      #
+      # Only the base of the range is configurable; the size is fixed
+      # at 65536, the default used by systemd-nspawn. The workspace
+      # bind mount is remapped through bindfs in the launch script
+      # (see sandbox/setup.nix and sandbox/launch.sh) so that the
+      # container's user sees the workspace as its own.
+      private-users = mkOption {
+        type = types.submodule {
+          options = {
+            base-uid = mkOption {
+              type = types.ints.positive;
+              default = 31415;
+              description = ''
+                The base host uid used by systemd-nspawn's
+                '--private-users' uid/gid mapping. Container uids are
+                mapped to a 65536-entry range of host uids starting at
+                this value, so the container runs in its own user
+                namespace and is isolated from the host's users.
+              '';
+            };
+          };
+        };
+        default = { };
+        description = ''
+          Configuration of the systemd-nspawn '--private-users' uid
+          mapping used to harden the container.
+        '';
+      };
     };
   };
 

@@ -37,6 +37,7 @@ inside the container are imported through 'sandbox.nixos-modules'
   pkgs,
   nixpkgs,
   devtools-prelude,
+  tikal-overlay,
   ...
 }:
 let
@@ -84,10 +85,12 @@ let
   container-config = stable-config-path;
   container-root-dir = "${container-config}/root";
 
-  # Todo: The workspace (cwd) should be moutned to this
-  #   directory using bindfs. Use the "--map" option to
-  #   set ownership of this directory to the mapped container
-  #   user.
+  # The workspace is exposed to the container through a bindfs mount
+  # (see sandbox/launch.sh) at this directory, which is then
+  # bind-mounted into the container as 'workspace-root'. bindfs is
+  # used instead of a plain bind so that the host user owning the
+  # launch directory can be remapped to the container's private user
+  # (see 'private-users-base' below) through bindfs' '--map' option.
   container-workspace-dir = "${container-config}/workspace";
 
   # The container's home directory is kept outside of the root
@@ -101,6 +104,16 @@ let
   # original 'opencode-container' implementation.
   user = sandbox-config.user;
   user-name = "nixos";
+
+  # The base of the '--private-users' uid mapping (see
+  # sandbox/config.nix). The container's user (uid 'user.uid') maps
+  # to the host uid 'private-users-base + user.uid'; the launch
+  # script uses this mapped uid to remap the workspace through
+  # bindfs and to chown the persistent home directory so that the
+  # container's user owns both inside the user namespace.
+  private-users-base = sandbox-config.private-users.base-uid;
+  mapped-user-uid = private-users-base + user.uid;
+  mapped-user-gid = private-users-base + user.gid;
 
   workspace-root = "/var/workspace";
 
@@ -214,30 +227,56 @@ let
   # NixOS test framework provides its own root directory and nspawn
   # options for test containers, so these are not part of
   # 'container-module'.
-  # Todo: The nspawn container should be launched with the "--private-users"
-  #   option in order to further harden security. A configuration option
-  #   should be defined in the sandbox/config.nix which defines the base
-  #   user id, by default set to 31415. Users in the nspawn container
-  #   should be mapped to new users using this value as base.
+  #
+  # The container is launched with '--private-users=<base>:65536' so
+  # that it runs inside its own user namespace, mapping container uids
+  # to a host range starting at 'private-users-base' (see
+  # sandbox/config.nix). The nspawn-container module already adds
+  # '--private-users=no' for the build-sandbox path; both options end
+  # up on the command line and systemd-nspawn honors the last one
+  # (verified against systemd 258.2), so the value set here takes
+  # effect for the real launch while the test path, which does not
+  # import this module, keeps the build-sandbox default.
   host-launch-module = {
     nixpkgs.hostPlatform = host-system;
+
+    # Apply the tikal-prelude overlay to the container's own nixpkgs
+    # instance so that 'pkgs.tikal' is available to every NixOS module
+    # imported into the sandbox (through 'nixos-modules'), mirroring
+    # the overlay applied at the flake level (see flakeModule.nix).
+    # Without this, any module referencing 'pkgs.tikal' (for example
+    # the python 'nixos-module', which uses 'tikal.prelude.template'
+    # to build its launcher) would fail to evaluate inside the real
+    # container.
+    #
+    # This is only needed on the real launch path: 'nixosSystem'
+    # below builds the container's pkgs from 'nixpkgs.overlays', which
+    # is writable here (the regular nixpkgs module is used). The NixOS
+    # test framework, in contrast, provides the container's pkgs
+    # through 'node.pkgs' (already built with the overlay from the
+    # flake's perSystem pkgs) and marks 'nixpkgs.overlays' read-only,
+    # so the overlay must not be set from 'container-module' (which is
+    # shared between both paths).
+    nixpkgs.overlays = [ tikal-overlay ];
 
     # The container's root filesystem lives in the devtools
     # configuration directory (see the note on 'container-config'
     # above for why this path is used).
     virtualisation.rootDir = container-root-dir;
 
-    # Bind the launch directory as the user's workspace and the
-    # persistent home directory (outside of the root filesystem)
-    # as the user's home. The workspace bind takes precedence
-    # over the home bind for that subtree.
+    # Bind the persistent home directory (outside of the root
+    # filesystem) as the user's home and the bindfs-mounted workspace
+    # (see 'container-workspace-dir') as the user's workspace. The
+    # workspace bind takes precedence over the home bind for that
+    # subtree. The workspace directory is a bindfs mount created by
+    # the launch script (see sandbox/launch.sh) which remaps the host
+    # user owning the launch directory to the container's mapped user
+    # so that, combined with '--private-users' below, the workspace
+    # appears owned by the container's user inside the container.
     virtualisation.systemd-nspawn.options = [
       "--bind=${container-home-dir}:/home/${user-name}"
-      # Todo: instead of directly mounting the workspace,
-      #   use "bindfs" to mount the current directory to
-      #   container-workspace-dir and map ownership to
-      #   the container's private user.
-      "--bind=.:${workspace-root}"
+      "--bind=${container-workspace-dir}:${workspace-root}"
+      "--private-users=${toString private-users-base}:65536"
     ];
 
     # Drop the user into the workspace on login. 'loginShellInit'
@@ -301,9 +340,15 @@ let
       bridge
       container-home-dir
       container-root-dir
+      container-workspace-dir
       source-config
       setup-app
       ;
+    # Template substitution requires strings; the mapped uid/gid are
+    # integers (see 'mapped-user-uid'/'mapped-user-gid' above) so they
+    # are converted here.
+    mapped-user-uid = toString mapped-user-uid;
+    mapped-user-gid = toString mapped-user-gid;
     bash = pkgs.bash;
     docopts = pkgs.docopts;
     nspawn = lib.getExe nixos.config.system.build.nspawn;

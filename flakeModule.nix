@@ -21,6 +21,14 @@ let
     {
       config._module.args = {
         inherit (inputs) nixpkgs;
+        # The tikal-prelude overlay is applied to the host's package set
+        # below; it is also exposed as a module argument so that the
+        # sandbox module (sandbox/setup.nix) can apply it to the
+        # container's own nixpkgs instance. This makes 'pkgs.tikal'
+        # available to every NixOS module imported into a sandbox
+        # container (e.g. the python 'nixos-module'), not just to the
+        # flake-level evaluation.
+        tikal-overlay = tikal-prelude.overlays.tikal-prelude;
         pkgs = import nixpkgs {
           inherit system;
           overlays = [ tikal-prelude.overlays.tikal-prelude ];
