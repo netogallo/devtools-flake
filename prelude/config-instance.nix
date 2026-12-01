@@ -11,7 +11,13 @@ let
     export DEVTOOLS_CONFIG_ROOT="${global-config.config-dir}"
     export DEVTOOLS_CONFIG_GLOBAL="$DEVTOOLS_CONFIG_ROOT/private"
     export DEVTOOLS_LOG_INFO=1
+    export DEVTOOLS_LOG_WARN=2
+    export DEVTOOLS_LOG_ERROR=3
 
+    # Emit a log line tagged with the tool name and the numeric level.
+    # 'log_info' writes to stdout; 'log_warn' and 'log_error' write to
+    # stderr so that warnings and errors surface even when a caller
+    # redirects stdout.
     log() {
       level="$1"
       shift
@@ -20,6 +26,14 @@ let
 
     log_info() {
       log "$DEVTOOLS_LOG_INFO" "$@"
+    }
+
+    log_warn() {
+      log "$DEVTOOLS_LOG_WARN" "$@" >&2
+    }
+
+    log_error() {
+      log "$DEVTOOLS_LOG_ERROR" "$@" >&2
     }
 
     mkdir -p "$DEVTOOLS_CONFIG_GLOBAL"

@@ -34,8 +34,8 @@ delete=false
 
 # shellcheck disable=SC1091
 source ${source-config}
-# Todo: replace all 'echo' calls with 'log_info', 'log_warn' and 'log_error' as appropiate.
-#   see the definitions in prelude/config-instance.nix
+# 'log_info', 'log_warn' and 'log_error' are defined by the
+# 'source-config' prelude (see prelude/config-instance.nix).
 
 # Parse the mode flags; docopts turns the usage text into the
 # 'run', 'setup', 'activate', 'deactivate' and 'delete' shell
@@ -49,7 +49,7 @@ if [ "$run" = "true" ]; then
   # 'container-home-dir') is preserved. Removal requires root as
   # the container's root files are owned by root.
   if [ "$delete" = "true" ]; then
-    echo "Removing the container's root filesystem at '${container-root-dir}'..."
+    log_info "Removing the container's root filesystem at '${container-root-dir}'..."
     sudo rm -rf "${container-root-dir}"
   fi
 
@@ -100,8 +100,8 @@ if [ "$run" = "true" ]; then
   # The container needs ip forwarding to reach the network
   # through the host.
   if [ "$(cat /proc/sys/net/ipv4/ip_forward)" != "1" ]; then
-    echo "Warning: ip forwarding is not active on the host." >&2
-    echo "Run '$0 setup nat activate' to configure the host system." >&2
+    log_warn "ip forwarding is not active on the host."
+    log_info "Run '$0 setup nat activate' to configure the host system."
   fi
   # Do not 'exec' nspawn: the EXIT trap above must run after the
   # container shuts down to unmount the bindfs workspace.

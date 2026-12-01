@@ -273,11 +273,24 @@ let
     # user owning the launch directory to the container's mapped user
     # so that, combined with '--private-users' below, the workspace
     # appears owned by the container's user inside the container.
-    virtualisation.systemd-nspawn.options = [
+    #
+    # The bind mounts are declared through the local nspawn-container
+    # module's 'bind-mounts' option (see sandbox/nspawn-container.nix)
+    # rather than 'virtualisation.systemd-nspawn.options' so that the
+    # host paths are emitted unescaped into the launcher script and
+    # environment variables are expanded by the shell at runtime.
+    virtualisation.systemd-nspawn.bind-mounts = [
       "--bind=${container-home-dir}:/home/${user-name}"
       "--bind=${container-workspace-dir}:${workspace-root}"
-      # Todo: this is failing, but private users is needed
-      # "--private-users=${toString private-users-base}:65536"
+    ];
+    virtualisation.systemd-nspawn.options = [
+      # Run the container inside its own user namespace, mapping
+      # container uids to a 65536-entry host range starting at
+      # 'private-users-base'. The local nspawn-container module does
+      # not add '--private-users=no' (unlike the upstream module), so
+      # this value is honored without having to strip a default out of
+      # the generated script.
+      "--private-users=${toString private-users-base}:65536"
       "--register=no"
     ];
 
@@ -298,14 +311,15 @@ let
 
   nixos = nixpkgs.lib.nixosSystem {
     modules = [
-
-      # Todo: remove this module as this is specific for running nixos
-      #   tests inside nspawn containers. Add a new nixos module to this
-      #   repository based on this module, but ensure the following:
-      #   1. It can run with the '--private-users' flag as defined in the configuration
-      #   2. It has an option to define directories to bind mount, which supports using
-      #     variables from the environment (ie. "$HOME")
-      "${nixpkgs}/nixos/modules/virtualisation/nspawn-container/default.nix"
+      # A local replacement for the upstream 'nspawn-container' module
+      # (see sandbox/nspawn-container.nix). Unlike the upstream
+      # module, it does not force '--private-users=no' (so the
+      # configuration can run the container inside its own user
+      # namespace) and it exposes a 'bind-mounts' option whose values
+      # are emitted unescaped into the launcher script so that
+      # environment variables (for example '$HOME') are expanded by
+      # the shell at runtime.
+      (import ./nspawn-container.nix { inherit nixpkgs; })
 
       "${nixpkgs}/nixos/modules/virtualisation/guest-networking-options.nix"
       container-module
@@ -362,18 +376,7 @@ let
     bash = pkgs.bash;
     docopts = pkgs.docopts;
 
-    nspawn =
-    let
-      # Todo: this should not be needed. Currently in place because 
-      nspawn-script =
-        # The nspawn module automatically adds "--private-users=no"
-        # w/o allowing overides. We manually remove it.
-        lib.strings.replaceStrings ["'--private-users=no'" "'--bind=/proc:/run/host/proc'" "'--bind=/sys:/run/host/sys'" "'--private-network'"] ["" "" "" ""] (
-          lib.readFile (lib.getExe nixos.config.system.build.nspawn)
-        );
-    in
-      "${pkgs.writeScript "nspawn" nspawn-script}"
-    ;
+    nspawn = lib.getExe nixos.config.system.build.nspawn;
     # bindfs and fusermount are pulled from nixpkgs (rather than looked
     # up on the host PATH) so the launcher is self-contained and does
     # not depend on the host having fuse/bindfs installed. 'fusermount3'
