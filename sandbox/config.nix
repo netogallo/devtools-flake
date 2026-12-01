@@ -64,6 +64,10 @@ let
         '';
       };
 
+      # Todo: add an option called "virtualisation-mode" which can have the values
+      #   qemu and systemd-nspawn. Default should be systemd-nspawn. This controls
+      #   how the sandbox will be run.
+
       packages = mkOption {
         type = types.functionTo (types.listOf types.package);
         default = ps: [ ];
@@ -138,6 +142,7 @@ let
       # bind mount is remapped through bindfs in the launch script
       # (see sandbox/setup.nix and sandbox/launch.sh) so that the
       # container's user sees the workspace as its own.
+      # Todo: move the nspawn specific options to a submodule
       private-users = mkOption {
         type = types.submodule {
           options = {
@@ -168,6 +173,8 @@ let
     to-sandbox = name: sandbox:
       {
         imports = [
+          # Todo: each virtualisation technology should live in a separate module.
+          #   rename ./setup.nix to './setup-nspawn.nix'. Add a module for qemu.
           (import ./setup.nix { sandbox-name = name; sandbox-config = sandbox; })
         ];
       }
