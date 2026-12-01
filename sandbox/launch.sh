@@ -121,7 +121,14 @@ if [ "$run" = "true" ]; then
   # potentially destructive). The launcher, which is what decides to
   # use '--private-users', is therefore responsible for matching the
   # ownership to the mapped range.
+  #
+  # The 'usr/bin' skeleton is pre-created here (in addition to the
+  # chown) because 'run-nspawn' creates it as host root AFTER the
+  # chown runs. Pre-creating it ensures the chown -R reaches it;
+  # 'run-nspawn's 'mkdir(parents=True, exist_ok=True)' is a no-op on
+  # an existing directory, so the ownership set here is preserved.
   mkdir -p "${container-root-dir}"
+  mkdir -p "${container-root-dir}/usr/bin"
   sudo chown -R ${private-users-base}:${private-users-base} "${container-root-dir}"
 
   # Do not 'exec' nspawn: the EXIT trap above must run after the

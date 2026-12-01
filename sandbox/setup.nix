@@ -291,7 +291,6 @@ let
       # this value is honored without having to strip a default out of
       # the generated script.
       "--private-users=${toString private-users-base}:65536"
-      "--register=no"
     ];
 
     # Drop the user into the workspace on login. 'loginShellInit'

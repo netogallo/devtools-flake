@@ -136,17 +136,27 @@ in
     #     container is built inside the Nix build sandbox (which cannot
     #     mount 'procfs'/'sysfs'); the real launch path runs under
     #     real root where systemd-nspawn mounts them itself.
+    #
+    # '--keep-unit' and '--register=no' are also NOT added here, even
+    # though the upstream module includes them: they are build-sandbox
+    # specific (they disable unit allocation / registration with
+    # systemd-machined, which is not available in the Nix build
+    # sandbox). On a real host, systemd-machined IS available, and
+    # nspawn needs to register a new scope with it so that the host
+    # delegates a cgroup subtree to the container. Without that
+    # delegation, systemd inside the container (running in a user
+    # namespace via '--private-users') cannot create its
+    # '/init.scope' cgroup and fails to allocate the manager object.
+    # The test path uses the upstream module (via the NixOS test
+    # framework's 'containers.<name>' machinery), so these
+    # build-sandbox options do not belong in this module.
     virtualisation.systemd-nspawn.options = [
       "--machine=${config.system.name}"
       "--bind-ro=/nix/store:/nix/store"
 
-      # From `man systemd-nspawn`:
-      # > Use --keep-unit and --register=no in combination to disable any
-      # > kind of unit allocation or registration with systemd-machined.
-      "--keep-unit"
-      "--register=no"
-
-      # Send a READY=1 notification to a socket when the container is fully booted.
+      # Send a READY=1 notification to a socket when the container is
+      # fully booted. Requires systemd-machined, which is available on
+      # a real host (but not in the Nix build sandbox).
       "--notify-ready=yes"
     ];
 
