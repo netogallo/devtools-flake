@@ -373,6 +373,10 @@ let
     # are converted here.
     mapped-user-uid = toString mapped-user-uid;
     mapped-user-gid = toString mapped-user-gid;
+    # The base of the '--private-users' uid mapping; the container's
+    # root (uid 0) maps to this host uid, so the launcher chowns the
+    # root filesystem to it before booting (see sandbox/launch.sh).
+    private-users-base = toString private-users-base;
     bash = pkgs.bash;
     docopts = pkgs.docopts;
 

@@ -103,6 +103,27 @@ if [ "$run" = "true" ]; then
     log_warn "ip forwarding is not active on the host."
     log_info "Run '$0 setup nat activate' to configure the host system."
   fi
+
+  # The container runs inside its own user namespace with
+  # '--private-users=<base>:65536'; the container's root (uid 0) maps
+  # to the host uid 'private-users-base'. The root filesystem must be
+  # owned by that mapped uid on the host so that the container's root
+  # can manage it (create /etc, /var, /bin, ...) inside the user
+  # namespace. Without this, files created by previous boots (or by
+  # run-nspawn's own skeleton setup, which runs as host root) appear
+  # as owned by 'nobody' inside the namespace and the activation
+  # scripts fail with 'Operation not permitted'.
+  #
+  # systemd-nspawn does not chown the rootfs itself: it treats
+  # '--directory=' as a pre-existing directory tree whose ownership
+  # is the caller's responsibility (it may be a bind mount or a
+  # shared tree, and recursively chowning would be expensive and
+  # potentially destructive). The launcher, which is what decides to
+  # use '--private-users', is therefore responsible for matching the
+  # ownership to the mapped range.
+  mkdir -p "${container-root-dir}"
+  sudo chown -R ${private-users-base}:${private-users-base} "${container-root-dir}"
+
   # Do not 'exec' nspawn: the EXIT trap above must run after the
   # container shuts down to unmount the bindfs workspace.
   log_info "Spawning the container ${nspawn}"
