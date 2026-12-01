@@ -1,15 +1,22 @@
 /**
-This module allows defining development sandboxes that are exposed as
-systemd-nspawn containers. A sandbox wraps a NixOS configuration built
-with the 'nspawn-container' module and provides an application
-('devtools/<name>') used to launch and manage it.
+This module allows defining development sandboxes that can be run
+either as systemd-nspawn containers or as QEMU virtual machines,
+selected per instance through 'virtualisation-mode'. A sandbox wraps
+a NixOS configuration and provides an application ('devtools/<name>')
+used to launch and manage it.
 
-A sandbox is the generic container host: it owns the networking setup,
-the container user and the bind mounts. Tools that wish to run inside a
-container (for example an 'opencode' instance) expose a NixOS module
-that can be added to the sandbox through 'nixos-modules', following the
-same pattern used by 'llm-agent' to consume 'llm-providers' in
-'examples/flakeModule.nix'.
+A sandbox is the generic container/VM host: it owns the networking
+setup, the user account and the workspace share. Tools that wish to
+run inside a sandbox (for example an 'opencode' instance) expose a
+NixOS module that can be added to the sandbox through 'nixos-modules',
+following the same pattern used by 'llm-agent' to consume
+'llm-providers' in 'examples/flakeModule.nix'.
+
+Each virtualisation technology lives in its own setup module: the
+'systemd-nspawn' mode is implemented in 'sandbox/setup-nspawn.nix' and
+the 'qemu' mode in 'sandbox/setup-qemu.nix'. Mode-specific options
+(for example the nspawn '--private-users' mapping) are grouped under
+the 'nspawn' option.
 */
 top@{ self, inputs, lib, config, flake-parts-lib, ... }:
 let
@@ -64,9 +71,22 @@ let
         '';
       };
 
-      # Todo: add an option called "virtualisation-mode" which can have the values
-      #   qemu and systemd-nspawn. Default should be systemd-nspawn. This controls
-      #   how the sandbox will be run.
+      # How the sandbox is run. 'systemd-nspawn' builds the sandbox as a
+      # systemd-nspawn container (see sandbox/setup-nspawn.nix) while
+      # 'qemu' builds it as a QEMU virtual machine
+      # (see sandbox/setup-qemu.nix). The mode selects which setup
+      # module is imported for the instance; mode-specific options
+      # (for example the nspawn '--private-users' mapping, see 'nspawn')
+      # are only consulted by the matching setup module.
+      virtualisation-mode = mkOption {
+        type = types.enum [ "qemu" "systemd-nspawn" ];
+        default = "systemd-nspawn";
+        description = ''
+          How the sandbox is run. 'systemd-nspawn' builds the sandbox
+          as a systemd-nspawn container; 'qemu' builds it as a QEMU
+          virtual machine.
+        '';
+      };
 
       packages = mkOption {
         type = types.functionTo (types.listOf types.package);
@@ -132,7 +152,7 @@ let
       # container by running it inside its own user namespace: every
       # uid/gid used inside the container is mapped to a distinct,
       # non-overlapping range of host uids/gids. The mapping starts at
-      # 'private-users.base-uid' and spans 65536 entries, so the
+      # 'nspawn.private-users.base-uid' and spans 65536 entries, so the
       # container's root (uid 0) maps to 'base-uid' on the host and the
       # container's user (see 'user.uid') maps to
       # 'base-uid + user.uid'.
@@ -140,29 +160,42 @@ let
       # Only the base of the range is configurable; the size is fixed
       # at 65536, the default used by systemd-nspawn. The workspace
       # bind mount is remapped through bindfs in the launch script
-      # (see sandbox/setup.nix and sandbox/launch.sh) so that the
+      # (see sandbox/setup-nspawn.nix and sandbox/launch.sh) so that the
       # container's user sees the workspace as its own.
-      # Todo: move the nspawn specific options to a submodule
-      private-users = mkOption {
+      #
+      # These options are only consulted when 'virtualisation-mode' is
+      # 'systemd-nspawn'.
+      nspawn = mkOption {
         type = types.submodule {
           options = {
-            base-uid = mkOption {
-              type = types.ints.positive;
-              default = 31415;
+            private-users = mkOption {
+              type = types.submodule {
+                options = {
+                  base-uid = mkOption {
+                    type = types.ints.positive;
+                    default = 31415;
+                    description = ''
+                      The base host uid used by systemd-nspawn's
+                      '--private-users' uid/gid mapping. Container uids are
+                      mapped to a 65536-entry range of host uids starting at
+                      this value, so the container runs in its own user
+                      namespace and is isolated from the host's users.
+                    '';
+                  };
+                };
+              };
+              default = { };
               description = ''
-                The base host uid used by systemd-nspawn's
-                '--private-users' uid/gid mapping. Container uids are
-                mapped to a 65536-entry range of host uids starting at
-                this value, so the container runs in its own user
-                namespace and is isolated from the host's users.
+                Configuration of the systemd-nspawn '--private-users' uid
+                mapping used to harden the container.
               '';
             };
           };
         };
         default = { };
         description = ''
-          Configuration of the systemd-nspawn '--private-users' uid
-          mapping used to harden the container.
+          Options specific to the 'systemd-nspawn' virtualisation mode.
+          Only consulted when 'virtualisation-mode' is 'systemd-nspawn'.
         '';
       };
     };
@@ -171,12 +204,17 @@ let
   perSystem = { pkgs, ... }:
   let
     to-sandbox = name: sandbox:
+      let
+        # Each virtualisation technology lives in its own setup module.
+        # The module is selected by 'sandbox.virtualisation-mode' so that
+        # mode-specific options and launch paths stay isolated.
+        setup-module =
+          if sandbox.virtualisation-mode == "qemu"
+          then import ./setup-qemu.nix { sandbox-name = name; sandbox-config = sandbox; }
+          else import ./setup-nspawn.nix { sandbox-name = name; sandbox-config = sandbox; };
+      in
       {
-        imports = [
-          # Todo: each virtualisation technology should live in a separate module.
-          #   rename ./setup.nix to './setup-nspawn.nix'. Add a module for qemu.
-          (import ./setup.nix { sandbox-name = name; sandbox-config = sandbox; })
-        ];
+        imports = [ setup-module ];
       }
     ;
     imports = lib.attrValues (
@@ -192,9 +230,11 @@ in
     development-tools.sandbox = mkOption {
       type = types.attrsOf sandbox-spec;
       description = ''
-        Development sandboxes exposed as systemd-nspawn containers.
-        Each attribute becomes an individual container instance with
-        its own application ('devtools/<name>').
+        Development sandboxes, each run as either a systemd-nspawn
+        container or a QEMU virtual machine (selected per instance
+        through 'virtualisation-mode'). Each attribute becomes an
+        individual sandbox instance with its own application
+        ('devtools/<name>').
       '';
       default = { };
     };

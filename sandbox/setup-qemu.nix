@@ -1,0 +1,332 @@
+/**
+This module is responsible for generating all the flake attributes
+that result from a sandbox configuration when 'virtualisation-mode'
+is 'qemu': a 'devtools/<name>' application which launches a QEMU
+virtual machine running the NixOS configuration defined below.
+
+The directory the application is launched from is shared with the VM
+as the workspace ('/var/workspace') through a virtiofs mount (the
+share mechanism used by qemu-vm.nix on Linux hosts). The 'nixos'
+user logs in automatically on the serial console and can power the
+VM off without a password.
+
+Unlike the 'systemd-nspawn' path (see sandbox/setup-nspawn.nix),
+where the container's root filesystem and home directory are kept on
+the host and persist across boots, the QEMU VM uses qemu-vm.nix's
+default ephemeral root image: the system and the user's home are
+rebuilt from the NixOS configuration on every boot. Only the
+workspace (the host directory the launcher is run from) persists,
+through the virtiofs share.
+
+The workspace share uses the same uid-remapping trick as the nspawn
+path: the launch script bindfs-mounts the launch directory to a stable
+staging path ('container-workspace-dir') remapping the host user's
+uid to the VM user's uid, and the VM reads that staging directory over
+virtiofs (the VM is run as root so that virtiofsd honors the VM user's
+uid against the bindfs-mounted tree). This makes the workspace appear
+owned by the VM's user inside the VM while files created there are
+stored on the host as the launching user.
+
+The VM uses qemu-vm.nix's default userspace (SLiRP) networking, which
+gives the VM internet access through the host without requiring a host
+bridge or root privileges for the network setup.
+
+Additional NixOS modules contributed by the tools that should run
+inside the VM are imported through 'sandbox.nixos-modules'
+(see sandbox/config.nix).
+*/
+{
+  sandbox-name,
+  sandbox-config
+}:
+{
+  config,
+  lib,
+  pkgs,
+  nixpkgs,
+  devtools-prelude,
+  tikal-overlay,
+  ...
+}:
+let
+  inherit (lib) mkIf;
+  inherit (pkgs.tikal.prelude.template) template;
+  inherit (devtools-prelude.get-config sandbox-name) source-config stable-config-path;
+
+  # The system the VM is built for; the application is evaluated per
+  # system.
+  host-system = pkgs.stdenv.hostPlatform.system;
+
+  # The workspace is exposed to the VM through a bindfs mount (see
+  # sandbox/launch-qemu.sh) at this directory, which is then shared
+  # into the VM as 'workspace-root' through a virtiofs mount. bindfs
+  # is used instead of sharing the launch directory directly so that
+  # the host user owning the launch directory can be remapped to the
+  # VM user's uid (see 'vm-user-uid' below) through bindfs' '--map'
+  # option, mirroring the nspawn launch path.
+  container-config = stable-config-path;
+  container-workspace-dir = "${container-config}/workspace";
+
+  # The VM's user. Only the uid, gid and password are configurable
+  # (see sandbox/config.nix); the user name and the rest of the
+  # account setup are hardcoded here, mirroring the nspawn path.
+  user = sandbox-config.user;
+  user-name = "nixos";
+
+  # The uid the VM's user has inside the VM. Unlike the nspawn path
+  # there is no '--private-users' host uid mapping, so the VM user's
+  # uid is just 'user.uid'. The launch script remaps the host user's
+  # uid to this value through bindfs so that the virtiofs share
+  # appears owned by the VM user inside the VM.
+  vm-user-uid = user.uid;
+  vm-user-gid = user.gid;
+
+  workspace-root = "/var/workspace";
+
+  # The virtiofs mount tag used to share the workspace into the VM.
+  # The host side (the bindfs-mounted staging directory) is exposed
+  # with this tag and mounted at 'workspace-root' by the generated
+  # 'fileSystems' entry (see qemu-vm.nix's 'sharedDirectories').
+  workspace-tag = "workspace";
+
+  # The portable part of the VM's NixOS configuration: the user
+  # account, the serial-console autologin, the polkit power-off rule,
+  # the installed packages and the hostname. The networking setup is
+  # left to qemu-vm.nix's defaults (userspace SLiRP with DHCP), which
+  # give the VM internet access through the host without a host
+  # bridge.
+  #
+  # This module is deliberately independent of the qemu-vm wrapping
+  # (it does not import 'qemu-vm.nix', nor does it set
+  # 'virtualisation.sharedDirectories'): those are host-launch
+  # specifics provided by 'host-launch-module' below and, in tests,
+  # by the NixOS test framework's node machinery. Keeping the
+  # portable config separate allows the same module to be imported
+  # both by the real VM and by the integration test, so the test
+  # exercises the actual guest configuration rather than a
+  # re-implementation.
+  guest-module = { ... }: {
+    # The hostname identifies the sandbox instance.
+    networking.hostName = sandbox-name;
+
+    # Packages configured by the instance plus any contributed by
+    # the imported 'nixos-modules'. The option function receives the
+    # package set of the VM, so the configuration does not rely on a
+    # nixpkgs instance of its own.
+    environment.systemPackages = sandbox-config.packages pkgs;
+
+    users.users.${user-name} = {
+      group = "users";
+      extraGroups = [ "wheel" ];
+      isNormalUser = true;
+      inherit (user) hashedPassword uid;
+    };
+    users.groups.${user-name} = {
+      inherit (user) gid;
+    };
+
+    # 'services.getty.autologinUser' is applied to every getty
+    # instance (including the serial getty spawned on the kernel
+    # console, see nixpkgs' services/ttys/getty.nix), so the user
+    # lands in the workspace automatically on the serial console
+    # (qemu-vm.nix runs headless with 'console=ttyS0').
+    services.getty.autologinUser = user-name;
+
+    # 'poweroff' is authorized through polkit: without the rule
+    # below, a non-root user would be required to authenticate.
+    security.polkit = {
+      enable = true;
+      extraConfig = ''
+        polkit.addRule(function(action, subject) {
+          if (subject.isInGroup("wheel") &&
+              (action.id == "org.freedesktop.login1.power-off" ||
+               action.id == "org.freedesktop.login1.power-off-multiple-sessions" ||
+               action.id == "org.freedesktop.login1.power-off-ignore-inhibit")) {
+            return polkit.Result.YES;
+          }
+        });
+      '';
+    };
+
+    nix.settings.experimental-features = [ "flakes" "nix-command" ];
+
+    # Drop the user into the workspace on login. 'loginShellInit' is
+    # sourced from '/etc/profile' by login shells (the serial console
+    # autologin spawns a login shell), so the user lands in the shared
+    # workspace rather than in the ephemeral home. The rule is scoped
+    # to the sandbox user so root (or any other account) is
+    # unaffected. The 'cd' is best-effort: if the workspace is not
+    # mounted (e.g. a manual login outside of the launch path) the
+    # shell stays in the home directory.
+    programs.bash.loginShellInit = ''
+      if [ "$(id -un)" = "${user-name}" ]; then
+        cd "${workspace-root}" 2>/dev/null || true
+      fi
+    '';
+  };
+
+  # Host-launch specifics that only apply to the real (non-test) VM:
+  # the target platform, the tikal-prelude overlay on the VM's own
+  # nixpkgs instance (so 'pkgs.tikal' is available to every NixOS
+  # module imported into the sandbox), the headless serial console,
+  # the resource sizing and the virtiofs workspace share. The NixOS
+  # test framework provides its own VM wrapping for test nodes, so
+  # these are not part of 'guest-module'.
+  host-launch-module = {
+    nixpkgs.hostPlatform = host-system;
+
+    # Apply the tikal-prelude overlay to the VM's own nixpkgs
+    # instance so that 'pkgs.tikal' is available to every NixOS
+    # module imported into the sandbox (through 'nixos-modules'),
+    # mirroring the overlay applied at the flake level (see
+    # flakeModule.nix). Without this, any module referencing
+    # 'pkgs.tikal' would fail to evaluate inside the real VM.
+    nixpkgs.overlays = [ tikal-overlay ];
+
+    imports = [
+      "${nixpkgs}/nixos/modules/virtualisation/qemu-vm.nix"
+    ];
+
+    # Run the VM without a graphical display; the guest's serial
+    # port (ttyS0) is connected directly to the terminal that
+    # launched the VM, and the kernel console is placed on that
+    # serial line (qemu-vm.nix sets 'console=ttyS0' when graphics is
+    # disabled).
+    virtualisation.graphics = false;
+
+    virtualisation.memorySize = 2048;
+    virtualisation.cores = 2;
+
+    # Share the bindfs-mounted staging directory (see
+    # 'container-workspace-dir' and sandbox/launch-qemu.sh) as the
+    # workspace through virtiofs (the share mechanism used by
+    # qemu-vm.nix on Linux hosts). The launch script runs the VM as
+    # root so that virtiofsd can honor the VM user's uid against the
+    # bindfs-mounted tree; the default virtiofsd uid translation maps
+    # the guest user's uid to the same host uid, so combined with the
+    # bindfs '--map' the workspace appears owned by the VM's user
+    # inside the VM while writes are stored on the host as the
+    # launching user. qemu-vm.nix emits the source into the
+    # run-nixos-vm script, so a literal path works here (the path is
+    # the stable 'container-workspace-dir', not a shell variable).
+    # The 'fileSystems' entry for the share is generated automatically
+    # by qemu-vm.nix from 'sharedDirectories'.
+    virtualisation.sharedDirectories.${workspace-tag} = {
+      source = container-workspace-dir;
+      target = workspace-root;
+      writable = true;
+    };
+  };
+
+  nixos = nixpkgs.lib.nixosSystem {
+    modules = [
+      guest-module
+      host-launch-module
+    ] ++ sandbox-config.nixos-modules;
+  };
+
+  # The launcher is a 'writeScript' (its store path is the executable
+  # itself) so that 'app.program = "${launch-sandbox}"' is a valid
+  # single-path placeholder, matching the pattern used by the
+  # 'systemd-nspawn' sandbox and the 'llm-agent' apps. Runtime tools
+  # are referenced by absolute store path inside the script instead
+  # of through 'runtimeInputs' (which is a 'writeShellApplication'
+  # feature).
+  #
+  # The script body is kept in a separate file ('launch-qemu.sh')
+  # and instantiated with the 'template' function, following the same
+  # pattern used by the nspawn launcher ('launch.sh'). Only the
+  # placeholders listed below are substituted; the script must
+  # therefore avoid shell '${var}' braces for any variable that is
+  # not a template key (use '$var' instead).
+  launch-sandbox = pkgs.writeScript "launch-${sandbox-name}" (template ./launch-qemu.sh {
+    inherit
+      sandbox-name
+      container-workspace-dir
+      source-config
+      ;
+    # Template substitution requires strings; the VM user's uid/gid
+    # are integers (see 'vm-user-uid'/'vm-user-gid' above) so they
+    # are converted here.
+    vm-user-uid = toString vm-user-uid;
+    vm-user-gid = toString vm-user-gid;
+    bash = pkgs.bash;
+    docopts = pkgs.docopts;
+
+    run-nixos-vm = "${nixos.config.system.build.vm}/bin/run-nixos-vm";
+    # bindfs and fusermount are pulled from nixpkgs (rather than
+    # looked up on the host PATH) so the launcher is self-contained
+    # and does not depend on the host having fuse/bindfs installed.
+    # 'fusermount3' matches the fuse3 backend used by bindfs.
+    bindfs = "${pkgs.bindfs}/bin/bindfs";
+    fusermount = lib.getExe' pkgs.fuse3 "fusermount3";
+    mountpoint = lib.getExe' pkgs.util-linux "mountpoint";
+  });
+
+  # Integration test: boot the sandbox VM and verify it reaches
+  # 'multi-user.target', that the workspace share is writable by the
+  # VM user and that it shuts down cleanly. The test node imports the
+  # same 'guest-module' (and 'nixos-modules') as the real VM, so the
+  # test exercises the actual guest configuration; only the virtiofs
+  # share differs: the test shares a host directory directly (no
+  # bindfs remap) and runs virtiofsd as the test user (not root), so
+  # the host directory is made world-writable for the writability
+  # check.
+  #
+  # The host-side directory shared with the VM as the workspace
+  # during the integration test. Kept under /tmp so it is writable in
+  # the build sandbox.
+  workspace-host-dir = "/tmp/sandbox-${sandbox-name}-workspace";
+
+  sandbox-test = pkgs.testers.runNixOSTest {
+    name = "sandbox-${sandbox-name}";
+    nodes.machine = {
+      imports = [ guest-module ] ++ sandbox-config.nixos-modules;
+      virtualisation.memorySize = 2048;
+      virtualisation.cores = 2;
+      # Bind a host directory as the VM's workspace so the writability
+      # check below exercises the same path the real launch exposes
+      # ('workspace-root' = /var/workspace). The host directory is
+      # created by the test script before the VM boots. The test path
+      # runs virtiofsd as the test user (not root), so the directory is
+      # made world-writable so the VM's 'nixos' user can write to it
+      # regardless of the host uid that owns it.
+      virtualisation.sharedDirectories.${workspace-tag} = {
+        source = workspace-host-dir;
+        target = workspace-root;
+        writable = true;
+      };
+    };
+    testScript = ''
+      import os
+
+      # Create the host-side workspace directory before the VM boots,
+      # so the virtiofs share has a target. World-writable so the VM's
+      # 'nixos' user can write to it under the test path where
+      # virtiofsd runs as the test user.
+      os.makedirs("${workspace-host-dir}", exist_ok=True)
+      os.chmod("${workspace-host-dir}", 0o777)
+
+      machine.start()
+      with subtest("the sandbox VM boots to multi-user.target"):
+          machine.wait_for_unit("multi-user.target")
+      with subtest("the workspace directory is writable by the VM user"):
+          # 'runuser' runs the command as the 'nixos' user, verifying
+          # that the virtiofs workspace share is writable by the
+          # account that actually uses it inside the VM.
+          machine.succeed("runuser -u ${user-name} -- touch ${workspace-root}/probe")
+          machine.succeed("test -f ${workspace-root}/probe")
+      with subtest("the sandbox VM shuts down cleanly"):
+          machine.shutdown()
+    '';
+  };
+in
+{
+  config.apps."devtools/${sandbox-name}" = mkIf sandbox-config.enable {
+    type = "app";
+    program = "${launch-sandbox}";
+    meta.description = "Launch and manage the '${sandbox-name}' sandbox QEMU virtual machine.";
+  };
+
+  config.checks."tests/devtools/${sandbox-name}" = mkIf sandbox-config.enable sandbox-test;
+}

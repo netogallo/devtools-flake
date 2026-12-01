@@ -1,8 +1,9 @@
 /**
 This module is responsible for generating all the flake attributes
-that result from a sandbox configuration: a 'devtools/<name>'
-application which manages and launches a systemd-nspawn container
-running the NixOS configuration defined below.
+that result from a sandbox configuration when 'virtualisation-mode'
+is 'systemd-nspawn': a 'devtools/<name>' application which manages
+and launches a systemd-nspawn container running the NixOS
+configuration defined below.
 
 The directory the application is launched from is bind-mounted as
 the container's workspace ('/home/nixos/workspace') and the 'nixos'
@@ -106,12 +107,14 @@ let
   user-name = "nixos";
 
   # The base of the '--private-users' uid mapping (see
-  # sandbox/config.nix). The container's user (uid 'user.uid') maps
+  # 'sandbox.nspawn.private-users' in sandbox/config.nix). The
+  # container's root (uid 0) maps to the host uid
+  # 'private-users-base'; the container's user (uid 'user.uid') maps
   # to the host uid 'private-users-base + user.uid'; the launch
   # script uses this mapped uid to remap the workspace through
   # bindfs and to chown the persistent home directory so that the
   # container's user owns both inside the user namespace.
-  private-users-base = sandbox-config.private-users.base-uid;
+  private-users-base = sandbox-config.nspawn.private-users.base-uid;
   mapped-user-uid = private-users-base + user.uid;
   mapped-user-gid = private-users-base + user.gid;
 
@@ -249,7 +252,8 @@ let
   # The container is launched with '--private-users=<base>:65536' so
   # that it runs inside its own user namespace, mapping container uids
   # to a host range starting at 'private-users-base' (see
-  # sandbox/config.nix). The nspawn-container module already adds
+  # 'sandbox.nspawn.private-users' in sandbox/config.nix). The
+  # nspawn-container module already adds
   # '--private-users=no' for the build-sandbox path; both options end
   # up on the command line and systemd-nspawn honors the last one
   # (verified against systemd 258.2), so the value set here takes

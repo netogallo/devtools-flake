@@ -46,7 +46,7 @@ in
         config.development-tools.opencode.opencode.nixos-module
         # The python 'nixos-module' is not imported here yet: although
         # the tikal-prelude overlay is now applied to the sandbox's
-        # container (see sandbox/setup.nix) so 'pkgs.tikal' is available
+        # container (see sandbox/setup-nspawn.nix) so 'pkgs.tikal' is available
         # to every imported module, the python 'application' is built
         # with 'pkgs.writeScript' and is therefore a single file, which
         # 'environment.systemPackages' (buildEnv) cannot merge into the
@@ -62,13 +62,25 @@ in
         config.development-tools.opencode.opencode.nixos-module
         # The python 'nixos-module' is not imported here yet: although
         # the tikal-prelude overlay is now applied to the sandbox's
-        # container (see sandbox/setup.nix) so 'pkgs.tikal' is available
+        # container (see sandbox/setup-nspawn.nix) so 'pkgs.tikal' is available
         # to every imported module, the python 'application' is built
         # with 'pkgs.writeScript' and is therefore a single file, which
         # 'environment.systemPackages' (buildEnv) cannot merge into the
         # container's system path. That is a pre-existing packaging
         # issue in the python module, independent of the sandbox.
         #config.development-tools.python.prelude-python.nixos-module
+      ];
+    };
+
+    # A sandbox running the 'opencode' configuration inside a QEMU
+    # virtual machine instead of a systemd-nspawn container (see
+    # 'virtualisation-mode'). The resulting app is
+    # 'devtools/opencode-sandbox-qemu'.
+    config.development-tools.sandbox.opencode-sandbox-qemu = {
+      enable = true;
+      virtualisation-mode = "qemu";
+      nixos-modules = [
+        config.development-tools.opencode.opencode.nixos-module
       ];
     };
 

@@ -157,7 +157,7 @@ let
       # The script body is kept in a separate file ('launch.sh') and
       # instantiated with the 'template' helper from 'tikal-prelude',
       # following the same pattern used by the 'sandbox' launcher (see
-      # sandbox/setup.nix and sandbox/launch.sh). Only the
+      # sandbox/setup-nspawn.nix and sandbox/launch.sh). Only the
       # placeholders listed below are substituted; the script uses
       # shell '$var'/'$0'/'$(...)'  syntax for non-template variables
       # and '''${...}' to emit literal '${...}' in the output (for
@@ -176,10 +176,10 @@ let
       # 'opencode' app.
       application = pkgs:
         let
-          # 'pkgs.tikal' is available here because the sandbox module
-          # (sandbox/setup.nix) applies the tikal-prelude overlay to the
-          # container's nixpkgs instance, mirroring the overlay applied
-          # at the flake level (see flakeModule.nix).
+          # 'pkgs.tikal' is available here because the sandbox setup
+          # module (sandbox/setup-nspawn.nix) applies the tikal-prelude
+          # overlay to the sandbox's nixpkgs instance, mirroring the
+          # overlay applied at the flake level (see flakeModule.nix).
           inherit (pkgs.tikal.prelude.template) template;
           python-env = config.python-instance pkgs;
         in

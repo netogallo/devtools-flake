@@ -5,10 +5,12 @@ that dispatches to the interpreter (mode 'python'), pip (mode 'pip')
 or the activate/deactivate shell helpers.
 
 The container wrapping itself is owned by 'sandbox' (see
-sandbox/config.nix and sandbox/setup.nix): a sandbox imports the
+sandbox/config.nix and sandbox/setup-nspawn.nix): a sandbox imports the
 python 'nixos-module' (computed in python/config.nix) through its
-'nixos-modules' option to install the environment inside a nspawn
-container, following the same pattern used by 'opencode'.
+'nixos-modules' option to install the environment inside a sandbox
+(currently a systemd-nspawn container; a QEMU virtual machine mode is
+also available through 'virtualisation-mode'), following the same
+pattern used by 'opencode'.
 */
 {
   python-name,

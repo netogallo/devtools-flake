@@ -4,11 +4,13 @@ result from an opencode configuration: a 'devtools/<name>'
 application that runs opencode directly on the host (no container).
 
 The container wrapping itself is owned by 'sandbox' (see
-sandbox/config.nix and sandbox/setup.nix): a sandbox imports the
+sandbox/config.nix and sandbox/setup-nspawn.nix): a sandbox imports the
 opencode 'nixos-module' (computed in opencode/config.nix) through
-its 'nixos-modules' option to run opencode inside a nspawn
-container, following the same pattern used by 'llm-agent' to
-consume 'llm-providers' in 'examples/flakeModule.nix'.
+its 'nixos-modules' option to run opencode inside a sandbox
+(currently a systemd-nspawn container; a QEMU virtual machine mode is
+also available through 'virtualisation-mode'), following the same
+pattern used by 'llm-agent' to consume 'llm-providers' in
+'examples/flakeModule.nix'.
 
 The application sources the tool's environment (defining
 DEVTOOLS_CONFIG and friends) and runs opencode with the configured
