@@ -27,7 +27,7 @@ let
     options = {
       uid = mkOption {
         type = types.ints.between 1 65534;
-        default = 60375;
+        default = 2000;
         description = ''
           The uid of the container's user.
         '';
@@ -35,7 +35,7 @@ let
 
       gid = mkOption {
         type = types.ints.between 1 65534;
-        default = 60375;
+        default = 2000;
         description = ''
           The gid of the group named after the container's user.
         '';
