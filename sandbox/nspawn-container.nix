@@ -150,9 +150,24 @@ in
     # The test path uses the upstream module (via the NixOS test
     # framework's 'containers.<name>' machinery), so these
     # build-sandbox options do not belong in this module.
+    #
+    # '--capability=CAP_SETFCAP' is added so that the container's
+    # root (uid 0 in the user namespace) can set file capabilities
+    # (via 'setcap') on security wrapper binaries during activation.
+    # NixOS's 'security.wrappers' system (enabled by default) uses
+    # 'setcap' to grant capabilities like 'cap_net_raw+ep' to wrapper
+    # programs so that non-root users can use tools like 'ping'.
+    # Without 'CAP_SETFCAP', the activation script's 'setcap' calls
+    # fail silently and the wrappers have no file capabilities, so
+    # non-root users get 'Operation not permitted' when trying to use
+    # them. 'CAP_SETFCAP' is NOT in systemd-nspawn's default
+    # capability set, so it must be added explicitly here. It is safe
+    # to grant inside a user namespace: file capabilities set within
+    # the namespace are only meaningful within that namespace.
     virtualisation.systemd-nspawn.options = [
       "--machine=${config.system.name}"
       "--bind-ro=/nix/store:/nix/store"
+      "--capability=CAP_SETFCAP"
 
       # Send a READY=1 notification to a socket when the container is
       # fully booted. Requires systemd-machined, which is available on

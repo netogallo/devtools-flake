@@ -94,6 +94,7 @@ if [ "$run" = "true" ]; then
   fi
 
   mkdir -p "${container-workspace-dir}"
+  # Todo: also map the mapped container group to the user's group
   sudo ${bindfs} --map="$host_uid/${mapped-user-uid}" "$PWD" "${container-workspace-dir}"
   trap 'sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true' EXIT
 

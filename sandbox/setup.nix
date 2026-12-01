@@ -195,6 +195,24 @@ let
     # dhcpcd touch the interfaces.
     networking.useDHCP = false;
 
+    # Grant the container's 'nixos' user 'CAP_NET_RAW' through a
+    # NixOS security wrapper so that 'ping' (which uses SOCK_RAW
+    # sockets) works for non-root users. The wrapper is a copy of
+    # the 'ping' binary with 'cap_net_raw+ep' set via 'setcap' during
+    # activation; this requires the container's root to have
+    # 'CAP_SETFCAP', which is granted by the local nspawn-container
+    # module (see sandbox/nspawn-container.nix). Without this, 'ping'
+    # fails with 'Operation not permitted' for the 'nixos' user
+    # because raw sockets require 'CAP_NET_RAW', which is only in
+    # systemd-nspawn's default capability set for the container's
+    # root (uid 0 in the namespace), not for regular users.
+    security.wrappers.ping = {
+      owner = "root";
+      group = "root";
+      capabilities = "cap_net_raw+ep";
+      source = "${pkgs.iputils.out}/bin/ping";
+    };
+
     systemd.network = {
       enable = true;
 
