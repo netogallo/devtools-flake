@@ -34,6 +34,8 @@ delete=false
 
 # shellcheck disable=SC1091
 source ${source-config}
+# Todo: replace all 'echo' calls with 'log_info', 'log_warn' and 'log_error' as appropiate.
+#   see the definitions in prelude/config-instance.nix
 
 # Parse the mode flags; docopts turns the usage text into the
 # 'run', 'setup', 'activate', 'deactivate' and 'delete' shell
@@ -103,6 +105,7 @@ if [ "$run" = "true" ]; then
   fi
   # Do not 'exec' nspawn: the EXIT trap above must run after the
   # container shuts down to unmount the bindfs workspace.
+  log_info "Spawning the container ${nspawn}"
   sudo ${nspawn}
 fi
 

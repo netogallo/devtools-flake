@@ -276,7 +276,9 @@ let
     virtualisation.systemd-nspawn.options = [
       "--bind=${container-home-dir}:/home/${user-name}"
       "--bind=${container-workspace-dir}:${workspace-root}"
-      "--private-users=${toString private-users-base}:65536"
+      # Todo: this is failing, but private users is needed
+      # "--private-users=${toString private-users-base}:65536"
+      "--register=no"
     ];
 
     # Drop the user into the workspace on login. 'loginShellInit'
@@ -296,7 +298,15 @@ let
 
   nixos = nixpkgs.lib.nixosSystem {
     modules = [
+
+      # Todo: remove this module as this is specific for running nixos
+      #   tests inside nspawn containers. Add a new nixos module to this
+      #   repository based on this module, but ensure the following:
+      #   1. It can run with the '--private-users' flag as defined in the configuration
+      #   2. It has an option to define directories to bind mount, which supports using
+      #     variables from the environment (ie. "$HOME")
       "${nixpkgs}/nixos/modules/virtualisation/nspawn-container/default.nix"
+
       "${nixpkgs}/nixos/modules/virtualisation/guest-networking-options.nix"
       container-module
       host-launch-module
@@ -351,12 +361,24 @@ let
     mapped-user-gid = toString mapped-user-gid;
     bash = pkgs.bash;
     docopts = pkgs.docopts;
-    nspawn = lib.getExe nixos.config.system.build.nspawn;
+
+    nspawn =
+    let
+      # Todo: this should not be needed. Currently in place because 
+      nspawn-script =
+        # The nspawn module automatically adds "--private-users=no"
+        # w/o allowing overides. We manually remove it.
+        lib.strings.replaceStrings ["'--private-users=no'" "'--bind=/proc:/run/host/proc'" "'--bind=/sys:/run/host/sys'" "'--private-network'"] ["" "" "" ""] (
+          lib.readFile (lib.getExe nixos.config.system.build.nspawn)
+        );
+    in
+      "${pkgs.writeScript "nspawn" nspawn-script}"
+    ;
     # bindfs and fusermount are pulled from nixpkgs (rather than looked
     # up on the host PATH) so the launcher is self-contained and does
     # not depend on the host having fuse/bindfs installed. 'fusermount3'
     # matches the fuse3 backend used by bindfs.
-    bindfs = lib.getExe pkgs.bindfs;
+    bindfs = "${pkgs.bindfs}/bin/bindfs";
     fusermount = lib.getExe' pkgs.fuse3 "fusermount3";
     mountpoint = lib.getExe' pkgs.util-linux "mountpoint";
   });
