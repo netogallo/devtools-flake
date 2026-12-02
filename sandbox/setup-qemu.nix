@@ -138,6 +138,12 @@ let
     # The hostname identifies the sandbox instance.
     networking.hostName = sandbox-name;
 
+    nix.settings = {
+      auto-allocate-uids = true;
+      experimental-features = [ "nix-command" "flakes" "auto-allocate-uids" "cgroups" ];
+      system-features = [ "uid-range" ];
+    };
+
     # Packages configured by the instance plus any contributed by
     # the imported 'nixos-modules'. The option function receives the
     # package set of the VM, so the configuration does not rely on a
@@ -160,11 +166,6 @@ let
     # lands in the workspace automatically on the serial console
     # (qemu-vm.nix runs headless with 'console=ttyS0').
     services.getty.autologinUser = user-name;
-
-    # 'poweroff' is authorized through polkit (see the shared
-    # 'sandbox/polkit-poweroff.nix' imported above): without that
-    # rule, a non-root user would be required to authenticate.
-    nix.settings.experimental-features = [ "flakes" "nix-command" ];
 
     # Drop the user into the workspace on login. 'loginShellInit' is
     # sourced from '/etc/profile' by login shells (the serial console
@@ -210,8 +211,11 @@ let
     # disabled).
     virtualisation.graphics = false;
 
-    virtualisation.memorySize = 2048;
-    virtualisation.cores = 2;
+    # todo: the memory and cpu should be configuratble in the main
+    #   config.nix. Ensure this configuration is under the qemu
+    #   specific section
+    virtualisation.memorySize = 1024*16;
+    virtualisation.cores = 8;
 
     # Share the bindfs-mounted staging directory (see
     # 'container-workspace-dir' and sandbox/launch-qemu.sh) as the
@@ -320,7 +324,8 @@ let
     name = "sandbox-${sandbox-name}";
     nodes.machine = {
       imports = [ guest-module ] ++ sandbox-config.nixos-modules;
-      virtualisation.memorySize = 2048;
+
+      virtualisation.memorySize = 1024*2;
       virtualisation.cores = 2;
       # Bind a host directory as the VM's workspace so the writability
       # check below exercises the same path the real launch exposes

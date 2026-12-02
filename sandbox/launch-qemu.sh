@@ -79,5 +79,8 @@ if [ "$run" = "true" ]; then
   # so that virtiofsd can honor the VM user's uid against the
   # bindfs-mounted workspace.
   log_info "Spawning the VM ${run-nixos-vm}"
+
+  # Todo: this create the VM volume in the current directory. This should
+  #   be moved to the configuration directory
   sudo ${run-nixos-vm}
 fi
