@@ -66,6 +66,11 @@ let
   # option, mirroring the nspawn launch path.
   container-config = stable-config-path;
   container-workspace-dir = "${container-config}/workspace";
+  # Todo: add a mountpoint for the user's home directory.
+  # That way it can survive re-creating the virtual machine.
+  # The home directory must also reside in the 'stable-config-path'
+  # and ownership should be set appropiately so the vm user
+  # can read and write the directory.
 
   # The VM's user. Only the uid, gid and password are configurable
   # (see sandbox/config.nix); the user name and the rest of the
@@ -133,6 +138,8 @@ let
     services.getty.autologinUser = user-name;
 
     # 'poweroff' is authorized through polkit: without the rule
+    # Todo: this should be shared between the nspawn and qemu module.
+    #   create a dedicated file to expose the shared components
     # below, a non-root user would be required to authenticate.
     security.polkit = {
       enable = true;
@@ -216,6 +223,11 @@ let
       target = workspace-root;
       writable = true;
     };
+
+    # Todo: add a mountpoint for the VM home directory.
+    #   furthermore, use /home as the mountpoitn inside of
+    #   the vm and have the launch script create the /home/<user>
+    #   directory and set the apropiate permissions.
   };
 
   nixos = nixpkgs.lib.nixosSystem {
