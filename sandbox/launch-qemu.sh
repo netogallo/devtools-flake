@@ -23,6 +23,22 @@ source ${source-config}
 eval "$(${docopts}/bin/docopts -h "$usage" : "$@")"
 
 if [ "$run" = "true" ]; then
+  # The VM keeps the user's home directory outside of the ephemeral
+  # root image (under the stable configuration path, see
+  # 'container-home-dir') so that it survives re-creating the VM;
+  # make sure it exists and is owned by the VM user before booting.
+  # The share is mounted at '/home' inside the VM (see
+  # 'host-launch-module' in sandbox/setup-qemu.nix), so the user's
+  # home is '/home/<user>' on both sides. The directory is shared
+  # through virtiofs with the VM running as root, so virtiofsd honors
+  # the VM user's uid against the host tree: chowning the host
+  # directory to 'vm-user-uid' makes it appear owned by the VM's
+  # 'nixos' user inside the VM. The chown is idempotent and only
+  # touches the directory itself (files created by the VM are already
+  # owned by the VM user's uid through virtiofsd).
+  mkdir -p "${container-home-dir}/${user-name}"
+  sudo chown ${vm-user-uid}:${vm-user-gid} "${container-home-dir}/${user-name}"
+
   # The workspace is exposed to the VM through a bindfs mount at
   # 'container-workspace-dir' (then shared into the VM as
   # 'workspace-root' through a virtiofs mount declared in the VM

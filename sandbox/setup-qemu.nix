@@ -11,12 +11,13 @@ user logs in automatically on the serial console and can power the
 VM off without a password.
 
 Unlike the 'systemd-nspawn' path (see sandbox/setup-nspawn.nix),
-where the container's root filesystem and home directory are kept on
-the host and persist across boots, the QEMU VM uses qemu-vm.nix's
-default ephemeral root image: the system and the user's home are
-rebuilt from the NixOS configuration on every boot. Only the
-workspace (the host directory the launcher is run from) persists,
-through the virtiofs share.
+where the container's root filesystem is kept on the host and
+persists across boots, the QEMU VM uses qemu-vm.nix's default
+ephemeral root image: the system is rebuilt from the NixOS
+configuration on every boot. Only the workspace (the host directory
+the launcher is run from) and the user's home directory persist, both
+through virtiofs shares backed by directories under the stable
+configuration path.
 
 The workspace share uses the same uid-remapping trick as the nspawn
 path: the launch script bindfs-mounts the launch directory to a stable
@@ -66,11 +67,17 @@ let
   # option, mirroring the nspawn launch path.
   container-config = stable-config-path;
   container-workspace-dir = "${container-config}/workspace";
-  # Todo: add a mountpoint for the user's home directory.
-  # That way it can survive re-creating the virtual machine.
-  # The home directory must also reside in the 'stable-config-path'
-  # and ownership should be set appropiately so the vm user
-  # can read and write the directory.
+
+  # The VM's home directory is kept outside of the ephemeral root
+  # image (under the stable configuration path) so that it survives
+  # re-creating the virtual machine, mirroring the nspawn path (see
+  # 'container-home-dir' in sandbox/setup-nspawn.nix). The directory is
+  # shared into the VM as '/home' through a virtiofs mount (see
+  # 'host-launch-module' and the 'home-tag' below); the launch script
+  # pre-creates '/home/<user>' inside it and chowns it to the VM user
+  # (see sandbox/launch-qemu.sh) so that the account owns its own home
+  # and can read and write it.
+  container-home-dir = "${container-config}/home";
 
   # The VM's user. Only the uid, gid and password are configurable
   # (see sandbox/config.nix); the user name and the rest of the
@@ -94,6 +101,17 @@ let
   # 'fileSystems' entry (see qemu-vm.nix's 'sharedDirectories').
   workspace-tag = "workspace";
 
+  # The mountpoint of the persistent home share inside the VM. The
+  # whole '/home' tree is shared (rather than just '/home/<user>')
+  # so that any additional accounts or per-user state the VM may grow
+  # also persist; the launch script creates the '/home/<user>'
+  # subdirectory and sets its ownership before booting.
+  home-root = "/home";
+
+  # The virtiofs mount tag used to share the persistent home
+  # directory into the VM, mirroring 'workspace-tag'.
+  home-tag = "home";
+
   # The portable part of the VM's NixOS configuration: the user
   # account, the serial-console autologin, the polkit power-off rule,
   # the installed packages and the hostname. The networking setup is
@@ -111,6 +129,12 @@ let
   # exercises the actual guest configuration rather than a
   # re-implementation.
   guest-module = { ... }: {
+    # The polkit rule that lets the 'wheel' group power the VM off
+    # without authenticating is shared with the 'systemd-nspawn'
+    # setup module (see sandbox/polkit-poweroff.nix) so it lives in a
+    # single place.
+    imports = [ ./polkit-poweroff.nix ];
+
     # The hostname identifies the sandbox instance.
     networking.hostName = sandbox-name;
 
@@ -137,24 +161,9 @@ let
     # (qemu-vm.nix runs headless with 'console=ttyS0').
     services.getty.autologinUser = user-name;
 
-    # 'poweroff' is authorized through polkit: without the rule
-    # Todo: this should be shared between the nspawn and qemu module.
-    #   create a dedicated file to expose the shared components
-    # below, a non-root user would be required to authenticate.
-    security.polkit = {
-      enable = true;
-      extraConfig = ''
-        polkit.addRule(function(action, subject) {
-          if (subject.isInGroup("wheel") &&
-              (action.id == "org.freedesktop.login1.power-off" ||
-               action.id == "org.freedesktop.login1.power-off-multiple-sessions" ||
-               action.id == "org.freedesktop.login1.power-off-ignore-inhibit")) {
-            return polkit.Result.YES;
-          }
-        });
-      '';
-    };
-
+    # 'poweroff' is authorized through polkit (see the shared
+    # 'sandbox/polkit-poweroff.nix' imported above): without that
+    # rule, a non-root user would be required to authenticate.
     nix.settings.experimental-features = [ "flakes" "nix-command" ];
 
     # Drop the user into the workspace on login. 'loginShellInit' is
@@ -224,10 +233,19 @@ let
       writable = true;
     };
 
-    # Todo: add a mountpoint for the VM home directory.
-    #   furthermore, use /home as the mountpoitn inside of
-    #   the vm and have the launch script create the /home/<user>
-    #   directory and set the apropiate permissions.
+    # Share the persistent home directory (see 'container-home-dir')
+    # as '/home' through virtiofs so that the user's home survives
+    # re-creating the VM. The launch script pre-creates
+    # '/home/<user>' inside the share and chowns it to the VM user
+    # (see sandbox/launch-qemu.sh) so that the account owns its home
+    # and can read and write it. As with the workspace, the VM is run
+    # as root so virtiofsd honors the VM user's uid against the host
+    # directory.
+    virtualisation.sharedDirectories.${home-tag} = {
+      source = container-home-dir;
+      target = home-root;
+      writable = true;
+    };
   };
 
   nixos = nixpkgs.lib.nixosSystem {
@@ -254,8 +272,10 @@ let
   launch-sandbox = pkgs.writeScript "launch-${sandbox-name}" (template ./launch-qemu.sh {
     inherit
       sandbox-name
+      container-home-dir
       container-workspace-dir
       source-config
+      user-name
       ;
     # Template substitution requires strings; the VM user's uid/gid
     # are integers (see 'vm-user-uid'/'vm-user-gid' above) so they
@@ -290,6 +310,12 @@ let
   # the build sandbox.
   workspace-host-dir = "/tmp/sandbox-${sandbox-name}-workspace";
 
+  # The host-side directory shared with the VM as its persistent
+  # '/home' during the integration test. Mirrors 'workspace-host-dir'
+  # (kept under /tmp for the same reason) and exercises the same
+  # path the real launch exposes ('home-root' = /home).
+  home-host-dir = "/tmp/sandbox-${sandbox-name}-home";
+
   sandbox-test = pkgs.testers.runNixOSTest {
     name = "sandbox-${sandbox-name}";
     nodes.machine = {
@@ -308,6 +334,19 @@ let
         target = workspace-root;
         writable = true;
       };
+      # Bind a host directory as the VM's '/home' so the home
+      # writability check below exercises the same path the real
+      # launch exposes ('home-root' = /home). The host directory is
+      # created by the test script (with the '/home/<user>'
+      # subdirectory) before the VM boots; the test path runs virtiofsd
+      # as the test user (not root), so the directory is made
+      # world-writable so the VM's 'nixos' user can write to it
+      # regardless of the host uid that owns it.
+      virtualisation.sharedDirectories.${home-tag} = {
+        source = home-host-dir;
+        target = home-root;
+        writable = true;
+      };
     };
     testScript = ''
       import os
@@ -319,6 +358,14 @@ let
       os.makedirs("${workspace-host-dir}", exist_ok=True)
       os.chmod("${workspace-host-dir}", 0o777)
 
+      # Create the host-side home directory and the '/home/<user>'
+      # subdirectory before the VM boots, mirroring what the launch
+      # script does on the real path. World-writable for the same
+      # reason as the workspace.
+      os.makedirs("${home-host-dir}/${user-name}", exist_ok=True)
+      os.chmod("${home-host-dir}", 0o777)
+      os.chmod("${home-host-dir}/${user-name}", 0o777)
+
       machine.start()
       with subtest("the sandbox VM boots to multi-user.target"):
           machine.wait_for_unit("multi-user.target")
@@ -328,6 +375,12 @@ let
           # account that actually uses it inside the VM.
           machine.succeed("runuser -u ${user-name} -- touch ${workspace-root}/probe")
           machine.succeed("test -f ${workspace-root}/probe")
+      with subtest("the home directory is writable by the VM user"):
+          # Verifies that the persistent '/home' share is writable by
+          # the account that owns it inside the VM, exercising the
+          # same path the real launch exposes ('home-root' = /home).
+          machine.succeed("runuser -u ${user-name} -- touch ${home-root}/${user-name}/probe")
+          machine.succeed("test -f ${home-root}/${user-name}/probe")
       with subtest("the sandbox VM shuts down cleanly"):
           machine.shutdown()
     '';

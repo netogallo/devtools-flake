@@ -28,8 +28,9 @@ let
   # workspace bind mount. Only the identifying attributes that are
   # expected to vary between setups are exposed; everything else
   # (the user name, the primary group, the wheel membership, the
-  # polkit power-off rule) is hardcoded in 'setup.nix' as it was in
-  # the original 'opencode-container' implementation.
+  # polkit power-off rule in 'sandbox/polkit-poweroff.nix') is
+  # hardcoded in the sandbox setup modules as it was in the original
+  # 'opencode-container' implementation.
   user-spec = types.submodule {
     options = {
       uid = mkOption {
@@ -131,7 +132,7 @@ let
         description = ''
           The container's user. Only the uid, gid and password are
           configurable; the user name ('nixos') and the rest of the
-          account setup are hardcoded in 'setup.nix'.
+          account setup are hardcoded in the sandbox setup modules.
         '';
       };
 

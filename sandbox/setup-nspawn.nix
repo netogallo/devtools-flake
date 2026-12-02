@@ -121,8 +121,9 @@ let
   workspace-root = "/var/workspace";
 
   # The portable part of the container's NixOS configuration: the
-  # user account, the console autologin, the polkit power-off rule,
-  # the installed packages, the hostname and the networking setup
+  # user account, the console autologin, the polkit power-off rule
+  # (imported from the shared 'sandbox/polkit-poweroff.nix'), the
+  # installed packages, the hostname and the networking setup
   # (eth1 vlan, static addresses, dns).
   #
   # This module is deliberately independent of the nspawn wrapping
@@ -142,6 +143,12 @@ let
     all-interfaces = config.virtualisation.allInterfaces;
   in
   {
+    # The polkit rule that lets the 'wheel' group power the container
+    # off without authenticating is shared with the 'qemu' setup
+    # module (see sandbox/polkit-poweroff.nix) so it lives in a
+    # single place.
+    imports = [ ./polkit-poweroff.nix ];
+
     # The container name determines the machine name given to
     # systemd-nspawn, the name of the network namespace and the
     # default root directory ('./<name>-root'); it is unique
@@ -166,21 +173,9 @@ let
     };
     services.getty.autologinUser = user-name;
 
-    # 'poweroff' is authorized through polkit: without the rule
-    # below, a non-root user would be required to authenticate.
-    security.polkit = {
-      enable = true;
-      extraConfig = ''
-        polkit.addRule(function(action, subject) {
-          if (subject.isInGroup("wheel") &&
-              (action.id == "org.freedesktop.login1.power-off" ||
-               action.id == "org.freedesktop.login1.power-off-multiple-sessions" ||
-               action.id == "org.freedesktop.login1.power-off-ignore-inhibit")) {
-            return polkit.Result.YES;
-          }
-        });
-      '';
-    };
+    # 'poweroff' is authorized through polkit (see the shared
+    # 'sandbox/polkit-poweroff.nix' imported above): without that
+    # rule, a non-root user would be required to authenticate.
 
     # Attach 'eth1' to the configured vlan. Addresses are
     # assigned manually below.
