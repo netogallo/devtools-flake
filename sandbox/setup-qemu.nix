@@ -211,11 +211,17 @@ let
     # disabled).
     virtualisation.graphics = false;
 
-    # todo: the memory and cpu should be configuratble in the main
-    #   config.nix. Ensure this configuration is under the qemu
-    #   specific section
-    virtualisation.memorySize = 1024*16;
-    virtualisation.cores = 8;
+    # QEMU-specific resource sizing and persistent state, configured
+    # under 'sandbox.qemu' in sandbox/config.nix. The memory and CPU
+    # sizing are exposed there; the disk image is pinned under the
+    # stable configuration path ('container-config') rather than the
+    # default qemu-vm.nix location (a path relative to the launcher's
+    # current directory) so the VM volume lives alongside the rest of
+    # the instance's persistent state and survives re-launches from a
+    # different directory.
+    virtualisation.memorySize = sandbox-config.qemu.memory-size;
+    virtualisation.cores = sandbox-config.qemu.cores;
+    virtualisation.diskImage = "${container-config}/${sandbox-name}.qcow2";
 
     # Share the bindfs-mounted staging directory (see
     # 'container-workspace-dir' and sandbox/launch-qemu.sh) as the

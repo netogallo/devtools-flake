@@ -80,7 +80,10 @@ if [ "$run" = "true" ]; then
   # bindfs-mounted workspace.
   log_info "Spawning the VM ${run-nixos-vm}"
 
-  # Todo: this create the VM volume in the current directory. This should
-  #   be moved to the configuration directory
+  # The VM volume (the qcow2 disk image) is pinned under the stable
+  # configuration path through 'virtualisation.diskImage' in
+  # sandbox/setup-qemu.nix, so it is created alongside the rest of the
+  # instance's persistent state regardless of the directory this script
+  # is launched from.
   sudo ${run-nixos-vm}
 fi

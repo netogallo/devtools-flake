@@ -199,6 +199,49 @@ let
           Only consulted when 'virtualisation-mode' is 'systemd-nspawn'.
         '';
       };
+
+      # Options specific to the 'qemu' virtualisation mode. The QEMU
+      # VM wraps the sandbox's NixOS configuration in a virtual machine
+      # (see sandbox/setup-qemu.nix): the VM's resource sizing and the
+      # location of its persistent state (the disk image) are qemu-specific
+      # and only consulted when 'virtualisation-mode' is 'qemu'.
+      #
+      # The disk image would otherwise default to a path relative to the
+      # directory the launcher is run from (qemu-vm.nix defaults
+      # 'virtualisation.diskImage' to './<system>.qcow2'), which would
+      # scatter the VM volume across whatever directory the user happens
+      # to launch from. Pinning it under the stable configuration path
+      # (see 'container-config' in sandbox/setup-qemu.nix) keeps the
+      # volume alongside the rest of the instance's persistent state
+      # (the workspace and home staging directories) so it survives
+      # re-launches from a different directory.
+      qemu = mkOption {
+        type = types.submodule {
+          options = {
+            memory-size = mkOption {
+              type = types.ints.positive;
+              default = 1024 * 16;
+              description = ''
+                The amount of memory (in MiB) allocated to the QEMU virtual
+                machine.
+              '';
+            };
+
+            cores = mkOption {
+              type = types.ints.positive;
+              default = 8;
+              description = ''
+                The number of CPU cores allocated to the QEMU virtual machine.
+              '';
+            };
+          };
+        };
+        default = { };
+        description = ''
+          Options specific to the 'qemu' virtualisation mode. Only consulted
+          when 'virtualisation-mode' is 'qemu'.
+        '';
+      };
     };
   };
 
