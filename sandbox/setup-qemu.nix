@@ -253,7 +253,7 @@ let
     bash = pkgs.bash;
     docopts = pkgs.docopts;
 
-    run-nixos-vm = "${nixos.config.system.build.vm}/bin/run-nixos-vm";
+    run-nixos-vm = "${lib.getExe nixos.config.system.build.vm}";
     # bindfs and fusermount are pulled from nixpkgs (rather than
     # looked up on the host PATH) so the launcher is self-contained
     # and does not depend on the host having fuse/bindfs installed.
