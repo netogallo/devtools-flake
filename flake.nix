@@ -8,9 +8,19 @@
       url = "github:netogallo/tikal-prelude";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    ferngeist-acp-gateway = {
+      # The ferngeist-acp-gateway repository is a plain Go project
+      # without a flake.nix, so it is fetched as a non-flake input:
+      # 'inputs.ferngeist-acp-gateway' is the store path of the
+      # source tree, pinned here by rev and narHash. It is built
+      # from source with 'buildGoModule' in
+      # ferngeist-acp-gateway/config.nix.
+      url = "github:arafatamim/ferngeist-acp-gateway";
+      flake = false;
+    };
   };
 
-  outputs = inputs@{ flake-parts, nixpkgs, tikal-prelude, ... }:
+  outputs = inputs@{ flake-parts, nixpkgs, tikal-prelude, ferngeist-acp-gateway, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } ({ flake-parts-lib, ... }: {
       imports = [
         #./flakeModule.nix

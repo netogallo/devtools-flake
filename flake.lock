@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "ferngeist-acp-gateway": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796295235,
+        "narHash": "sha256-f4SYL4i/nAf6dFBMOZ8MbRLy2jkHmFtu4XRiKlOF1Wk=",
+        "owner": "arafatamim",
+        "repo": "ferngeist-acp-gateway",
+        "rev": "7d7e47c577ae8290318a1f228ee39ca0abcec44a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "arafatamim",
+        "repo": "ferngeist-acp-gateway",
+        "type": "github"
+      }
+    },
     "flake-parts": {
       "inputs": {
         "nixpkgs-lib": "nixpkgs-lib"
@@ -84,6 +100,7 @@
     },
     "root": {
       "inputs": {
+        "ferngeist-acp-gateway": "ferngeist-acp-gateway",
         "flake-parts": "flake-parts",
         "nixpkgs": "nixpkgs",
         "tikal-prelude": "tikal-prelude"

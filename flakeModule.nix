@@ -12,6 +12,7 @@ let
     ./llm-providers/prelude.nix
     ./llm-agent/config.nix
     ./sandbox/config.nix
+    ./ferngeist-acp-gateway/config.nix
   ];
   inherit (flake-parts-lib) mkPerSystemOption;
   perSystem = { system, ... }:
