@@ -324,7 +324,7 @@ let
     virtualisation.memorySize = sandbox-config.qemu.memory-size;
     virtualisation.cores = sandbox-config.qemu.cores;
     virtualisation.diskImage = "${container-config}/${sandbox-name}.qcow2";
-    virtualisation.diskSize = 1024*20;
+    virtualisation.diskSize = sandbox-config.qemu.disk-size;
 
     # Attach the VM to the 'br<vlan>' bridge through the tap interface
     # created by the launch script (see 'sandbox/launch-qemu.sh'),

@@ -301,6 +301,14 @@ let
                 The number of CPU cores allocated to the QEMU virtual machine.
               '';
             };
+
+            disk-size = mkOption {
+              type = types.ints.positive;
+              default = 1024 * 16;
+              description = ''
+                The size of the disk drive connected to the VM.
+              '';
+            };
           };
         };
         default = { };
