@@ -28,9 +28,16 @@ uid against the bindfs-mounted tree). This makes the workspace appear
 owned by the VM's user inside the VM while files created there are
 stored on the host as the launching user.
 
-The VM uses qemu-vm.nix's default userspace (SLiRP) networking, which
-gives the VM internet access through the host without requiring a host
-bridge or root privileges for the network setup.
+The VM is attached to a host bridge ('br<vlan>', see 'vlan' in
+sandbox/config.nix) through a tap interface created by the launch
+script (see sandbox/launch-qemu.sh): qemu-vm.nix's default userspace
+(SLiRP) networking is replaced with a tap netdev so the VM sits on the
+same '192.168.<vlan>.0/24' subnet used by the 'systemd-nspawn' mode.
+The VM takes the static address '192.168.<vlan>.<node-number>/24' with
+the bridge as its gateway; the launch script enables ip forwarding and
+masquerades the subnet so the VM retains internet access. Port
+forwarding from the host to the VM is set up through nft in the launch
+script (see 'port-forwarding' in sandbox/config.nix).
 
 Additional NixOS modules contributed by the tools that should run
 inside the VM are imported through 'sandbox.nixos-modules'
@@ -112,16 +119,70 @@ let
   # directory into the VM, mirroring 'workspace-tag'.
   home-tag = "home";
 
+  # Networking parameters, following the static ip assignment scheme
+  # shared with the 'systemd-nspawn' mode (see 'sandbox/setup-nspawn.nix'):
+  # the host side of the vlan is a bridge named 'br<vlan>' which plays
+  # the role of the network gateway, and the VM takes
+  # '192.168.<vlan>.<node-number>/24' on its (sole) network interface.
+  #   VM:      192.168.<vlan>.<node-number>/24
+  #   bridge:  192.168.<vlan>.254/24
+  vlan = sandbox-config.vlan;
+  node-number = sandbox-config.node-number;
+
+  bridge = "br${toString vlan}";
+  ipv4-subnet = "192.168.${toString vlan}.0/24";
+  vm-ip = "192.168.${toString vlan}.${toString node-number}";
+  bridge-ip = "192.168.${toString vlan}.254";
+
+  # The host-side tap interface the VM is attached through. Named from
+  # the vlan and node number so simultaneous VMs on the same vlan get
+  # distinct taps on the shared bridge. Created and attached to the
+  # bridge by the launch script (see 'sandbox/launch-qemu.sh') before
+  # the VM boots.
+  tap-iface = "tap${toString vlan}n${toString node-number}";
+
+  # Public resolvers used by the VM, reached through the forwarding and
+  # masquerading configured by the launch script. The same list is used
+  # by the 'systemd-nspawn' mode (see 'sandbox/setup-nspawn.nix').
+  dns-servers = [
+    "1.1.1.1"
+    "9.9.9.9"
+  ];
+
+  # The nft table that holds the port-forwarding DNAT rules installed by
+  # the launch script. Namespaced per sandbox instance so concurrent
+  # sandboxes do not collide and teardown can flush the whole table.
+  nft-table = "inet tikal-sandbox-${sandbox-name}";
+
+  # The nft ruleset loaded by the launch script to forward the ports
+  # configured through 'sandbox.port-forwarding' from the host to the
+  # VM. Each rule DNATs connections to the host port to the VM's
+  # address and guest port; the reverse translation for reply traffic
+  # is handled automatically by conntrack, and the forwarding itself is
+  # allowed by the iptables FORWARD rules installed alongside. Built
+  # here (in Nix) so the launch script only has to load it with
+  # 'nft -f -' after deleting any previous instance of the table.
+  nft-forward-ruleset = ''
+    add table ${nft-table}
+    add chain ${nft-table} prerouting { type nat hook prerouting priority dstnat; policy accept; }
+  '' + lib.concatMapStringsSep "\n" (rule: ''
+    add rule ${nft-table} prerouting ${rule.protocol} dport ${toString rule.host-port} dnat to ${vm-ip}:${toString rule.guest-port}
+  '') sandbox-config.port-forwarding;
+
   # The portable part of the VM's NixOS configuration: the user
   # account, the serial-console autologin, the polkit power-off rule,
-  # the installed packages and the hostname. The networking setup is
-  # left to qemu-vm.nix's defaults (userspace SLiRP with DHCP), which
-  # give the VM internet access through the host without a host
-  # bridge.
+  # the installed packages, the hostname and the networking setup
+  # (eth0 static address on the 'br<vlan>' bridge, default route and
+  # dns). The VM's network interface is the tap device created by the
+  # launch script and passed to qemu through the tap netdev configured
+  # in 'host-launch-module' below; the address configuration follows
+  # the static ip assignment scheme shared with the 'systemd-nspawn'
+  # mode (see 'sandbox/setup-nspawn.nix').
   #
   # This module is deliberately independent of the qemu-vm wrapping
   # (it does not import 'qemu-vm.nix', nor does it set
-  # 'virtualisation.sharedDirectories'): those are host-launch
+  # 'virtualisation.sharedDirectories' or
+  # 'virtualisation.qemu.networkingOptions'): those are host-launch
   # specifics provided by 'host-launch-module' below and, in tests,
   # by the NixOS test framework's node machinery. Keeping the
   # portable config separate allows the same module to be imported
@@ -166,6 +227,47 @@ let
     # lands in the workspace automatically on the serial console
     # (qemu-vm.nix runs headless with 'console=ttyS0').
     services.getty.autologinUser = user-name;
+
+    # The VM is attached to the 'br<vlan>' bridge through the tap
+    # interface created by the launch script (see
+    # 'sandbox/launch-qemu.sh') and exposed to the VM through the tap
+    # netdev configured in 'host-launch-module'. qemu-vm.nix disables
+    # predictable interface names, so the virtio NIC shows up as 'eth0';
+    # the address is configured statically following the scheme shared
+    # with the 'systemd-nspawn' mode (see 'sandbox/setup-nspawn.nix').
+    # The bridge ('.254') is the default gateway and the launch script
+    # masquerades the subnet so the VM has internet access.
+    networking.useDHCP = false;
+    networking.useHostResolvConf = false;
+    services.resolved.enable = true;
+
+    systemd.network = {
+      enable = true;
+      networks."10-eth0" = {
+        enable = true;
+        matchConfig.Name = "eth0";
+        dns = dns-servers;
+        addresses = [
+          { Address = "${vm-ip}/24"; }
+        ];
+        routes = [
+          { Gateway = bridge-ip; }
+        ];
+      };
+    };
+
+    # Grant the VM's 'nixos' user 'CAP_NET_RAW' through a NixOS
+    # security wrapper so that 'ping' (which uses SOCK_RAW sockets)
+    # works for non-root users, mirroring the 'systemd-nspawn' path
+    # (see 'sandbox/setup-nspawn.nix'). Unlike nspawn, the VM runs as
+    # real root so the wrapper's 'setcap' during activation works
+    # without any extra capability grant.
+    security.wrappers.ping = {
+      owner = "root";
+      group = "root";
+      capabilities = "cap_net_raw+ep";
+      source = "${pkgs.iputils.out}/bin/ping";
+    };
 
     # Drop the user into the workspace on login. 'loginShellInit' is
     # sourced from '/etc/profile' by login shells (the serial console
@@ -223,6 +325,19 @@ let
     virtualisation.cores = sandbox-config.qemu.cores;
     virtualisation.diskImage = "${container-config}/${sandbox-name}.qcow2";
     virtualisation.diskSize = 1024*20;
+
+    # Attach the VM to the 'br<vlan>' bridge through the tap interface
+    # created by the launch script (see 'sandbox/launch-qemu.sh'),
+    # replacing qemu-vm.nix's default SLiRP userspace networking. The
+    # tap is created and attached to the bridge before the VM boots;
+    # 'script=no,downscript=no' tells qemu not to run any setup/teardown
+    # scripts of its own (the launch script owns the lifecycle). The VM
+    # configures the interface statically in 'guest-module' above. This
+    # is forced to override qemu-vm.nix's default SLiRP netdev.
+    virtualisation.qemu.networkingOptions = lib.mkForce [
+      "-net nic,netdev=net0,model=virtio"
+      "-netdev tap,id=net0,ifname=${tap-iface},script=no,downscript=no"
+    ];
 
     # Share the bindfs-mounted staging directory (see
     # 'container-workspace-dir' and sandbox/launch-qemu.sh) as the
@@ -287,6 +402,12 @@ let
       container-workspace-dir
       source-config
       user-name
+      bridge
+      tap-iface
+      ipv4-subnet
+      bridge-ip
+      nft-table
+      nft-forward-ruleset
       ;
     # Template substitution requires strings; the VM user's uid/gid
     # are integers (see 'vm-user-uid'/'vm-user-gid' above) so they
@@ -304,6 +425,17 @@ let
     bindfs = "${pkgs.bindfs}/bin/bindfs";
     fusermount = lib.getExe' pkgs.fuse3 "fusermount3";
     mountpoint = lib.getExe' pkgs.util-linux "mountpoint";
+    # Network setup tools, also pulled from nixpkgs so the launcher
+    # is self-contained. 'ip' manages the bridge and tap, 'iptables'
+    # installs the forwarding/masquerading rules (mirroring
+    # 'sandbox/setup.sh' used by the nspawn path) and 'nft' loads the
+    # port-forwarding DNAT ruleset. 'sysctl' enables ip forwarding.
+    # 'iptables' is the default (nft-backend) iptables, matching what
+    # 'iptables' on the PATH of a NixOS host resolves to.
+    ip = lib.getExe' pkgs.iproute2 "ip";
+    iptables = lib.getExe' pkgs.iptables "iptables";
+    nft = lib.getExe' pkgs.nftables "nft";
+    sysctl = lib.getExe' pkgs.procps "sysctl";
   });
 
   # Integration test: boot the sandbox VM and verify it reaches

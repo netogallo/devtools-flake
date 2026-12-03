@@ -73,12 +73,99 @@ if [ "$run" = "true" ]; then
   # (see the matching todo in sandbox/launch.sh).
   sudo ${bindfs} --map="$host_uid/${vm-user-uid}" "$PWD" "${container-workspace-dir}"
 
-  trap 'sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true' EXIT
+  # --- Host-side networking for the VM ---
+  #
+  # qemu-vm.nix's default SLiRP networking is replaced with a tap
+  # interface attached to the 'br<vlan>' bridge (see
+  # 'virtualisation.qemu.networkingOptions' in sandbox/setup-qemu.nix).
+  # The bridge, the tap, the forwarding/masquerading rules and the
+  # port-forwarding DNAT rules are set up here before the VM boots and
+  # torn down on exit. Everything runs as root (the VM itself is run
+  # as root below) so the tap can be opened and the firewall modified.
+  #
+  # 'ensure_rule'/'remove_rule' idempotently add or remove an iptables
+  # rule, mirroring 'sandbox/setup.sh' used by the nspawn path.
+  ensure_rule() {
+    if ! sudo ${iptables} -C "$@" >/dev/null 2>&1; then
+      sudo ${iptables} -I "$@"
+    fi
+  }
+  remove_rule() {
+    if sudo ${iptables} -C "$@" >/dev/null 2>&1; then
+      sudo ${iptables} -D "$@"
+    fi
+  }
+
+  # Create the bridge for the vlan if it does not exist yet, assign it
+  # the gateway address ('.254') and bring it up. The bridge is shared
+  # across VMs on the same vlan, so it is created idempotently and only
+  # removed on teardown if no taps are left attached to it.
+  if ! sudo ${ip} link show ${bridge} >/dev/null 2>&1; then
+    sudo ${ip} link add ${bridge} type bridge
+  fi
+  sudo ${ip} addr add ${bridge-ip}/24 dev ${bridge} 2>/dev/null || true
+  sudo ${ip} link set ${bridge} up
+
+  # Create the tap the VM is attached through (if a previous launch
+  # left it in place, reuse it) and attach it to the bridge. QEMU opens
+  # the existing tap directly thanks to 'script=no,downscript=no' in the
+  # netdev options.
+  if ! sudo ${ip} tuntap add dev ${tap-iface} mode tap 2>/dev/null; then
+    : # tap already exists; reuse it
+  fi
+  sudo ${ip} link set ${tap-iface} master ${bridge} 2>/dev/null || true
+  sudo ${ip} link set ${tap-iface} up
+
+  # Enable ip forwarding so the bridge can act as the VM's gateway.
+  sudo ${sysctl} -w net.ipv4.ip_forward=1 >/dev/null
+
+  # Let the VM's traffic leave through the host's interfaces, let the
+  # replies come back in, and masquerade the subnet so replies find
+  # their way back through the host. 'FORWARD -o ${bridge} -j ACCEPT'
+  # additionally allows new inbound connections to the VM, which is
+  # what the port-forwarding DNAT rules below rely on.
+  ensure_rule FORWARD -i ${bridge} -j ACCEPT
+  ensure_rule FORWARD -o ${bridge} -j ACCEPT
+  ensure_rule FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+  ensure_rule POSTROUTING -t nat -s ${ipv4-subnet} ! -o ${bridge} -j MASQUERADE
+
+  # Install the port-forwarding DNAT rules (built in
+  # 'sandbox/setup-qemu.nix' from 'sandbox.port-forwarding'). The whole
+  # per-instance table is replaced so re-runs do not accumulate rules.
+  sudo ${nft} delete table ${nft-table} 2>/dev/null || true
+  sudo ${nft} -f - <<'NFT_RULESET' || true
+${nft-forward-ruleset}
+NFT_RULESET
+
+  # Teardown runs on exit, after the VM has shut down: unmount the
+  # bindfs workspace, remove the firewall rules, delete the tap and, if
+  # it was the last port on the bridge, delete the bridge too. Each step
+  # is best-effort so a partial setup still cleans up cleanly.
+  cleanup() {
+    sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true
+    sudo ${nft} delete table ${nft-table} 2>/dev/null || true
+    remove_rule FORWARD -i ${bridge} -j ACCEPT
+    remove_rule FORWARD -o ${bridge} -j ACCEPT
+    remove_rule FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+    remove_rule POSTROUTING -t nat -s ${ipv4-subnet} ! -o ${bridge} -j MASQUERADE
+    sudo ${ip} link set ${tap-iface} down 2>/dev/null || true
+    sudo ${ip} tuntap del dev ${tap-iface} mode tap 2>/dev/null || true
+    # Remove the bridge only if no other interface is still attached to
+    # it (another VM on the same vlan may still be running). 'ip link
+    # show master' prints nothing when the bridge has no ports left.
+    if sudo ${ip} link show master ${bridge} 2>/dev/null | grep -q .; then
+      :
+    else
+      sudo ${ip} link set ${bridge} down 2>/dev/null || true
+      sudo ${ip} link del ${bridge} 2>/dev/null || true
+    fi
+  }
+  trap cleanup EXIT
 
   # Do not 'exec' the VM: the EXIT trap above must run after the VM
-  # shuts down to unmount the bindfs workspace. The VM is run as root
-  # so that virtiofsd can honor the VM user's uid against the
-  # bindfs-mounted workspace.
+  # shuts down to tear down the network and unmount the bindfs
+  # workspace. The VM is run as root so that virtiofsd can honor the VM
+  # user's uid against the bindfs-mounted workspace.
   log_info "Spawning the VM ${run-nixos-vm}"
 
   # The VM volume (the qcow2 disk image) is pinned under the stable

@@ -101,45 +101,95 @@ let
         '';
       };
 
-      # Todo: the qemu mode should create a bridge interface
-      # matching this number. Explore if this is automaticallly
-      # supported by the qemu nixos module. Otherwise do it manually
-      # before starting and stopping the qemu vm. Ignore the nspawn
-      # vms for for now.
+      # In 'systemd-nspawn' mode the host side of the vlan is a bridge
+      # created by the 'nspawn-container' machinery. In 'qemu' mode the
+      # qemu-vm nixos module does not create a host bridge (it defaults
+      # to SLiRP userspace networking), so the launch script
+      # 'sandbox/launch-qemu.sh' creates the 'br<vlan>' bridge before
+      # starting the VM and tears it down after the VM exits. See the
+      # matching 'node-number' option for the static ip assignment
+      # scheme and 'port-forwarding' for exposing VM services on the
+      # host.
       vlan = mkOption {
         type = types.ints.between 1 4094;
         default = 42;
         description = ''
-          The vlan the container is attached to through its 'eth1'
-          interface. The host side of the vlan is a bridge which acts
-          as the network gateway of the container (see the
-          'nspawn-container' nixos module). Containers that run
-          simultaneously must either be attached to different vlans or
-          use different node numbers.
+          The vlan the sandbox is attached to through its network
+          interface. The host side of the vlan is a bridge named
+          'br<vlan>' which acts as the network gateway of the sandbox:
+          in 'systemd-nspawn' mode it is created by the
+          'nspawn-container' nixos module, in 'qemu' mode it is created
+          by the launch script 'sandbox/launch-qemu.sh' before starting
+          the VM. Sandboxes that run simultaneously must either be
+          attached to different vlans or use different node numbers.
         '';
       };
 
-      # Todo: add a configuration option to define port forwarding.
-      # If this can be implemented via the nixos module in setup-qemu.nix,
-      # proceed that way, otherwise use nft before spawning the VM
-      # in 'launch-qemu.sh'
+      # Port forwarding is implemented in 'qemu' mode by the launch
+      # script 'sandbox/launch-qemu.sh' through nft DNAT rules that
+      # redirect connections to the host's port to the VM's address
+      # (derived from 'vlan' and 'node-number'). The qemu-vm nixos
+      # module only supports port forwarding through SLiRP's 'hostfwd',
+      # which does not apply once the VM is attached to a bridge, so
+      # the forwarding is done on the host instead. 'systemd-nspawn'
+      # mode ignores this option for now.
+      port-forwarding = mkOption {
+        type = types.listOf (types.submodule {
+          options = {
+            host-port = mkOption {
+              type = types.port;
+              description = ''
+                The port on the host that is forwarded to the VM.
+              '';
+            };
 
-      # Todo: When running in qemu mode, a new network interface
-      # should be created to the vm. This interface should be attached
-      # tho the bridge interface defined by 'vlan'. In addition to this,
-      # the VM should set the IP address of this interface following
-      # the spec in the description. Explore if this can be done with the
-      # qemu nixos module, otherwise do it in the 'launch-qemu.sh' script.
-      # Ignore nspawn mode for now.
+            guest-port = mkOption {
+              type = types.port;
+              description = ''
+                The port on the VM that receives the forwarded
+                connections.
+              '';
+            };
+
+            protocol = mkOption {
+              type = types.enum [ "tcp" "udp" ];
+              default = "tcp";
+              description = ''
+                The protocol to forward.
+              '';
+            };
+          };
+        });
+        default = [ ];
+        description = ''
+          Ports to forward from the host to the sandbox VM, implemented
+          through nft DNAT rules in 'qemu' mode (see
+          'sandbox/launch-qemu.sh'). Each entry forwards 'host-port'
+          on the host to 'guest-port' on the VM over 'protocol'. Only
+          consulted when 'virtualisation-mode' is 'qemu'; ignored by
+          'systemd-nspawn' for now.
+        '';
+      };
+
+      # In 'qemu' mode the launch script 'sandbox/launch-qemu.sh'
+      # creates a tap interface attached to the 'br<vlan>' bridge and
+      # passes it to the VM as its network interface. The VM sets the
+      # static address '192.168.<vlan>.<node-number>/24' on that
+      # interface through systemd-networked (see 'guest-module' in
+      # 'sandbox/setup-qemu.nix'), mirroring the static ip assignment
+      # scheme used by 'systemd-nspawn' (see 'sandbox/setup-nspawn.nix').
       node-number = mkOption {
         type = types.ints.between 1 253;
         default = 2;
         description = ''
-          The number of the container within its vlan, following the
-          static ip assignment scheme of the 'nspawn-container' module:
-          the container takes the address
+          The number of the sandbox within its vlan, following the
+          static ip assignment scheme shared with the
+          'nspawn-container' module: the sandbox takes the address
           '192.168.<vlan>.<node-number>' while the host-side bridge
-          takes '.254'.
+          takes '.254'. In 'qemu' mode the address is configured
+          statically on the VM's network interface through
+          systemd-networked (see 'guest-module' in
+          'sandbox/setup-qemu.nix').
         '';
       };
 
