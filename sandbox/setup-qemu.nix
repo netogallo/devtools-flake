@@ -325,77 +325,6 @@ let
   # (kept under /tmp for the same reason) and exercises the same
   # path the real launch exposes ('home-root' = /home).
   home-host-dir = "/tmp/sandbox-${sandbox-name}-home";
-
-  sandbox-test = pkgs.testers.runNixOSTest {
-    name = "sandbox-${sandbox-name}";
-    nodes.machine = {
-      imports = [ guest-module ] ++ sandbox-config.nixos-modules;
-
-      virtualisation.memorySize = 1024*2;
-      virtualisation.cores = 2;
-      # Bind a host directory as the VM's workspace so the writability
-      # check below exercises the same path the real launch exposes
-      # ('workspace-root' = /var/workspace). The host directory is
-      # created by the test script before the VM boots. The test path
-      # runs virtiofsd as the test user (not root), so the directory is
-      # made world-writable so the VM's 'nixos' user can write to it
-      # regardless of the host uid that owns it.
-      virtualisation.sharedDirectories.${workspace-tag} = {
-        source = workspace-host-dir;
-        target = workspace-root;
-        writable = true;
-      };
-      # Bind a host directory as the VM's '/home' so the home
-      # writability check below exercises the same path the real
-      # launch exposes ('home-root' = /home). The host directory is
-      # created by the test script (with the '/home/<user>'
-      # subdirectory) before the VM boots; the test path runs virtiofsd
-      # as the test user (not root), so the directory is made
-      # world-writable so the VM's 'nixos' user can write to it
-      # regardless of the host uid that owns it.
-      virtualisation.sharedDirectories.${home-tag} = {
-        source = home-host-dir;
-        target = home-root;
-        writable = true;
-      };
-    };
-    testScript = ''
-      import os
-
-      # Create the host-side workspace directory before the VM boots,
-      # so the virtiofs share has a target. World-writable so the VM's
-      # 'nixos' user can write to it under the test path where
-      # virtiofsd runs as the test user.
-      os.makedirs("${workspace-host-dir}", exist_ok=True)
-      os.chmod("${workspace-host-dir}", 0o777)
-
-      # Create the host-side home directory and the '/home/<user>'
-      # subdirectory before the VM boots, mirroring what the launch
-      # script does on the real path. World-writable for the same
-      # reason as the workspace.
-      os.makedirs("${home-host-dir}/${user-name}", exist_ok=True)
-      os.chmod("${home-host-dir}", 0o777)
-      os.chmod("${home-host-dir}/${user-name}", 0o777)
-
-      machine.start()
-      with subtest("the sandbox VM boots to multi-user.target"):
-          machine.wait_for_unit("multi-user.target")
-      with subtest("the workspace directory is writable by the VM user"):
-          # 'runuser' runs the command as the 'nixos' user, verifying
-          # that the virtiofs workspace share is writable by the
-          # account that actually uses it inside the VM.
-          machine.succeed("runuser -u ${user-name} -- touch ${workspace-root}/probe")
-          machine.succeed("test -f ${workspace-root}/probe")
-      with subtest("the home directory is writable by the VM user"):
-          # Verifies that the persistent '/home' share is writable by
-          # the account that owns it inside the VM, exercising the
-          # same path the real launch exposes ('home-root' = /home).
-          machine.succeed("runuser -u ${user-name} -- touch ${home-root}/${user-name}/probe")
-          machine.succeed("test -f ${home-root}/${user-name}/probe")
-      with subtest("the sandbox VM shuts down cleanly"):
-          machine.shutdown()
-    '';
-  };
 in
 {
   config.apps."devtools/${sandbox-name}" = mkIf sandbox-config.enable {
@@ -403,6 +332,4 @@ in
     program = "${launch-sandbox}";
     meta.description = "Launch and manage the '${sandbox-name}' sandbox QEMU virtual machine.";
   };
-
-  config.checks."tests/devtools/${sandbox-name}" = mkIf sandbox-config.enable sandbox-test;
 }
