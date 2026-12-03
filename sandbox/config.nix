@@ -101,6 +101,11 @@ let
         '';
       };
 
+      # Todo: the qemu mode should create a bridge interface
+      # matching this number. Explore if this is automaticallly
+      # supported by the qemu nixos module. Otherwise do it manually
+      # before starting and stopping the qemu vm. Ignore the nspawn
+      # vms for for now.
       vlan = mkOption {
         type = types.ints.between 1 4094;
         default = 42;
@@ -114,6 +119,18 @@ let
         '';
       };
 
+      # Todo: add a configuration option to define port forwarding.
+      # If this can be implemented via the nixos module in setup-qemu.nix,
+      # proceed that way, otherwise use nft before spawning the VM
+      # in 'launch-qemu.sh'
+
+      # Todo: When running in qemu mode, a new network interface
+      # should be created to the vm. This interface should be attached
+      # tho the bridge interface defined by 'vlan'. In addition to this,
+      # the VM should set the IP address of this interface following
+      # the spec in the description. Explore if this can be done with the
+      # qemu nixos module, otherwise do it in the 'launch-qemu.sh' script.
+      # Ignore nspawn mode for now.
       node-number = mkOption {
         type = types.ints.between 1 253;
         default = 2;

@@ -222,6 +222,7 @@ let
     virtualisation.memorySize = sandbox-config.qemu.memory-size;
     virtualisation.cores = sandbox-config.qemu.cores;
     virtualisation.diskImage = "${container-config}/${sandbox-name}.qcow2";
+    virtualisation.diskSize = 1024*20;
 
     # Share the bindfs-mounted staging directory (see
     # 'container-workspace-dir' and sandbox/launch-qemu.sh) as the

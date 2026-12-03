@@ -72,6 +72,7 @@ if [ "$run" = "true" ]; then
   # Todo: also map the mapped container group to the user's group
   # (see the matching todo in sandbox/launch.sh).
   sudo ${bindfs} --map="$host_uid/${vm-user-uid}" "$PWD" "${container-workspace-dir}"
+
   trap 'sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true' EXIT
 
   # Do not 'exec' the VM: the EXIT trap above must run after the VM
