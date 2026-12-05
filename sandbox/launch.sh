@@ -96,22 +96,60 @@ if [ "$run" = "true" ]; then
   mkdir -p "${container-workspace-dir}"
   # Todo: also map the mapped container group to the user's group
   sudo ${bindfs} --map="$host_uid/${mapped-user-uid}" "$PWD" "${container-workspace-dir}"
-  trap 'sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true' EXIT
 
-  # The container needs ip forwarding to reach the network
-  # through the host.
-  if [ "$(cat /proc/sys/net/ipv4/ip_forward)" != "1" ]; then
-    log_warn "ip forwarding is not active on the host."
-    log_info "Run '$0 setup nat activate' to configure the host system."
+  # --- Host-side networking for the container ---
+  #
+  # The container is attached to the 'br<vlan>' bridge through a veth
+  # pair that systemd-nspawn itself creates when given
+  # '--network-bridge=br<vlan>' (see sandbox/setup-nspawn.nix). The
+  # bridge, the gateway address, ip forwarding and the
+  # forwarding/masquerading rules are set up here before the container
+  # boots and torn down on exit. This replaces the bridge that the
+  # upstream 'run-nspawn' helper used to create (and which it created
+  # as host root, denying the user-namespaced container any network
+  # administration). Everything runs as root (the container is run as
+  # root below) so the bridge can be created and the firewall modified.
+  # 'ensure_rule'/'remove_rule' idempotently add or remove an iptables
+  # rule, mirroring 'sandbox/setup.sh'.
+  ensure_rule() {
+    if ! sudo ${iptables} -C "$@" >/dev/null 2>&1; then
+      sudo ${iptables} -I "$@"
+    fi
+  }
+  remove_rule() {
+    if sudo ${iptables} -C "$@" >/dev/null 2>&1; then
+      sudo ${iptables} -D "$@"
+    fi
+  }
+
+  # Create the bridge for the vlan if it does not exist yet, assign it
+  # the gateway address ('.254') and bring it up. The bridge is shared
+  # across containers on the same vlan, so it is created idempotently
+  # and only removed on teardown if no interfaces are left attached to
+  # it (another container on the same vlan may still be running).
+  if ! sudo ${ip} link show ${bridge} >/dev/null 2>&1; then
+    sudo ${ip} link add ${bridge} type bridge
   fi
+  sudo ${ip} addr add ${bridge-ip}/24 dev ${bridge} 2>/dev/null || true
+  sudo ${ip} link set ${bridge} up
+
+  # Enable ip forwarding so the bridge can act as the container's
+  # gateway. The container's network is otherwise isolated.
+  sudo ${sysctl} -w net.ipv4.ip_forward=1 >/dev/null
+
+  # Let the container's traffic leave through the host's interfaces,
+  # let the replies come back in, and masquerade the subnet so replies
+  # find their way back through the host.
+  ensure_rule FORWARD -i ${bridge} -j ACCEPT
+  ensure_rule FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+  ensure_rule POSTROUTING -t nat -s ${ipv4-subnet} ! -o ${bridge} -j MASQUERADE
 
   # The container runs inside its own user namespace with
   # '--private-users=<base>:65536'; the container's root (uid 0) maps
   # to the host uid 'private-users-base'. The root filesystem must be
   # owned by that mapped uid on the host so that the container's root
   # can manage it (create /etc, /var, /bin, ...) inside the user
-  # namespace. Without this, files created by previous boots (or by
-  # run-nspawn's own skeleton setup, which runs as host root) appear
+  # namespace. Without this, files created by previous boots appear
   # as owned by 'nobody' inside the namespace and the activation
   # scripts fail with 'Operation not permitted'.
   #
@@ -124,16 +162,45 @@ if [ "$run" = "true" ]; then
   # ownership to the mapped range.
   #
   # The 'usr/bin' skeleton is pre-created here (in addition to the
-  # chown) because 'run-nspawn' creates it as host root AFTER the
-  # chown runs. Pre-creating it ensures the chown -R reaches it;
-  # 'run-nspawn's 'mkdir(parents=True, exist_ok=True)' is a no-op on
-  # an existing directory, so the ownership set here is preserved.
+  # chown) so that the recursive chown reaches it; systemd-nspawn
+  # does not create it itself (the upstream 'run-nspawn' helper did,
+  # after the chown ran, which the pre-creation in the previous
+  # implementation worked around).
   mkdir -p "${container-root-dir}"
   mkdir -p "${container-root-dir}/usr/bin"
   sudo chown -R ${private-users-base}:${private-users-base} "${container-root-dir}"
 
+  # Teardown runs on exit, after the container has shut down: unmount
+  # the bindfs workspace, remove the firewall rules, clear the
+  # immutable bit NixOS sets on 'var/empty' (so the root directory can
+  # be removed by a later '--delete') and, if it was the last port on
+  # the bridge, delete the bridge too. Each step is best-effort so a
+  # partial setup still cleans up cleanly. The immutable-bit cleanup
+  # replaces the same step the upstream 'run-nspawn' helper did on
+  # teardown.
+  cleanup() {
+    sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true
+    remove_rule FORWARD -i ${bridge} -j ACCEPT
+    remove_rule FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+    remove_rule POSTROUTING -t nat -s ${ipv4-subnet} ! -o ${bridge} -j MASQUERADE
+    sudo ${chattr} -i "${container-root-dir}/var/empty" 2>/dev/null || true
+    # Remove the bridge only if no other interface is still attached
+    # to it (another container on the same vlan may still be running).
+    # 'ip link show master' prints nothing when the bridge has no
+    # ports left. systemd-nspawn removes its own veth on exit, so this
+    # only catches interfaces left by other launches.
+    if sudo ${ip} link show master ${bridge} 2>/dev/null | grep -q .; then
+      :
+    else
+      sudo ${ip} link set ${bridge} down 2>/dev/null || true
+      sudo ${ip} link del ${bridge} 2>/dev/null || true
+    fi
+  }
+  trap cleanup EXIT
+
   # Do not 'exec' nspawn: the EXIT trap above must run after the
-  # container shuts down to unmount the bindfs workspace.
+  # container shuts down to tear down the network and unmount the
+  # bindfs workspace.
   log_info "Spawning the container ${nspawn}"
   sudo ${nspawn}
 fi

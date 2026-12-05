@@ -24,8 +24,12 @@ matter for the sandbox launcher:
      evaluation time. This lets the launcher bind mount directories
      whose host path is only known when the launcher runs.
 
-The 'run-nspawn' helper is reused verbatim from the upstream module:
-only the NixOS option surface above it is replaced.
+The launcher invokes 'systemd-nspawn' directly instead of through
+the upstream 'run-nspawn' helper, so that '--network-bridge' can be
+used to create the container's network namespace inside its own user
+namespace (see the note on 'system.build.nspawn' below). 'run-nspawn'
+pre-created the network namespace as host root, which prevented a
+user-namespaced container from administering its network device.
 */
 { nixpkgs }:
 { config, pkgs, lib, ... }:
@@ -128,9 +132,12 @@ in
     #     caller sets '--private-users=<base>:65536' through
     #     'virtualisation.systemd-nspawn.options' when that is desired.
     #
-    #   * '--private-network' would conflict with the network namespace
-    #     created and passed by 'run-nspawn' through
-    #     '--network-namespace-path'.
+    #   * '--private-network' is not added here because the caller picks
+    #     the networking mode: the host-launch module adds
+    #     '--network-bridge=br<vlan>' (which implies '--network-veth' and
+    #     private networking) so that systemd-nspawn creates the network
+    #     namespace inside the container's user namespace (see the note
+    #     on 'system.build.nspawn' below).
     #
     #   * the '/proc' and '/sys' host binds are only needed when the
     #     container is built inside the Nix build sandbox (which cannot
@@ -177,32 +184,55 @@ in
 
     system.build.nspawn =
       let
-        # Reuse the upstream 'run-nspawn' helper verbatim. It builds the
-        # network namespace, the veth pairs and the systemd-nspawn
-        # invocation; only the option surface above it is replaced.
-
-        # Todo: this script does not change ownership of the container's
-        # network device to the conatainer's root user when uids are
-        # remapped in the container. Feel free to download the nixpkgs
-        # source code to understand how it currently works.
-        run-nspawn = pkgs.callPackage
-          "${nixpkgs}/nixos/modules/virtualisation/nspawn-container/run-nspawn"
-          { };
-
-        # The escaped command line for the named arguments consumed by
-        # 'run-nspawn'. 'toCommandLineShellGNU' single-quotes its values,
-        # which would prevent the shell from expanding environment
-        # variables; only literal values are passed through it.
-        commandLineOptions = lib.cli.toCommandLineShellGNU { } {
-          container-name = config.system.name;
-          root-dir = cfg.rootDir;
-          interfaces-json = builtins.toJSON (lib.attrValues cfg.allInterfaces);
-          init = "${config.system.build.toplevel}/init";
-          cmdline-json = builtins.toJSON cfg.cmdline;
-        };
+        # The launcher invokes systemd-nspawn directly rather than through
+        # the upstream 'run-nspawn' helper. 'run-nspawn' pre-creates the
+        # container's network namespace with 'ip netns add' as host root,
+        # which makes the namespace owned by the host's initial user
+        # namespace. When the container is then run with
+        # '--private-users=<base>:65536' (a child user namespace, see
+        # 'sandbox.nspawn.private-users' in sandbox/config.nix), the
+        # container's root (uid 0 in the child namespace) has no
+        # 'CAP_NET_ADMIN' over that network namespace -- capabilities only
+        # apply in the owning user namespace and its descendants, and the
+        # host's initial user namespace is an ancestor, not a descendant.
+        # As a result systemd-networkd inside the container could not bring
+        # the veth interface up or assign its address ('Operation not
+        # permitted').
+        #
+        # Network interfaces have no owning uid, so the device-permission
+        # problem cannot be fixed by 'chown'ing the interface (unlike the
+        # root filesystem, which the launcher chowns to the mapped range).
+        # Instead the fix is to let systemd-nspawn create the network
+        # namespace itself: when '--network-bridge=...' (which implies
+        # '--network-veth' and sets private networking) is combined with
+        # '--private-users', nspawn clones both 'CLONE_NEWNET' and
+        # 'CLONE_NEWUSER' in a single 'clone()' call, so the new network
+        # namespace is owned by the new (child) user namespace. The
+        # container's root then has 'CAP_NET_ADMIN' over its own network
+        # namespace and can manage the veth that nspawn created for it
+        # (nspawn also retains 'CAP_NET_ADMIN' for the container in this
+        # mode). '--network-bridge=br<vlan>' is added by the host-launch
+        # module (see sandbox/setup-nspawn.nix); the launcher creates
+        # 'br<vlan>' with the '.254' gateway address before booting (see
+        # sandbox/launch.sh), replacing the bridge that 'run-nspawn' used
+        # to create.
+        #
+        # The remaining duties of 'run-nspawn' are owned by the launcher:
+        # the rootfs skeleton ('<rootDir>' and 'usr/bin') is pre-created
+        # and chowned by 'sandbox/launch.sh', and the immutable bit on
+        # 'var/empty' is cleared on teardown (also in 'launch.sh'). The
+        # 'cmdline' option supplies kernel command-line arguments passed
+        # to the container's init.
+        nspawn = lib.getExe' config.virtualisation.systemd-nspawn.package "systemd-nspawn";
       in
       pkgs.writers.writeDashBin "run-${config.system.name}-nspawn" ''
-        exec ${lib.getExe run-nspawn} ${commandLineOptions} ${lib.escapeShellArgs config.virtualisation.systemd-nspawn.options} ${lib.concatStringsSep " " config.virtualisation.systemd-nspawn.bind-mounts} "$@"
+        exec ${nspawn} \
+          --directory=${lib.escapeShellArg cfg.rootDir} \
+          ${lib.escapeShellArgs config.virtualisation.systemd-nspawn.options} \
+          ${lib.concatStringsSep " " config.virtualisation.systemd-nspawn.bind-mounts} \
+          ${lib.escapeShellArg "${config.system.build.toplevel}/init"} \
+          ${lib.escapeShellArgs cfg.cmdline} \
+          "$@"
       '';
   };
 }

@@ -65,6 +65,11 @@ let
   ipv4-subnet = "192.168.${toString vlan}.0/24";
   ipv6-subnet = "2001:db8:${toString vlan}::/64";
 
+  # The gateway address the launch script assigns to 'br<vlan>' (the
+  # container's default route points here). Mirrors 'bridge-ip' in
+  # sandbox/setup-qemu.nix.
+  bridge-ip = "192.168.${toString vlan}.254";
+
   # Public resolvers used by the container. They are reachable
   # through the forwarding/masquerading configured by the
   # 'setup nat activate' mode.
@@ -247,13 +252,25 @@ let
   # The container is launched with '--private-users=<base>:65536' so
   # that it runs inside its own user namespace, mapping container uids
   # to a host range starting at 'private-users-base' (see
-  # 'sandbox.nspawn.private-users' in sandbox/config.nix). The
-  # nspawn-container module already adds
-  # '--private-users=no' for the build-sandbox path; both options end
-  # up on the command line and systemd-nspawn honors the last one
-  # (verified against systemd 258.2), so the value set here takes
-  # effect for the real launch while the test path, which does not
-  # import this module, keeps the build-sandbox default.
+  # 'sandbox.nspawn.private-users' in sandbox/config.nix). The local
+  # nspawn-container module does not add '--private-users=no' (unlike
+  # the upstream module), so the value set in 'host-launch-module'
+  # below is honored without having to strip a default out of the
+  # generated script. The test path does not import this module and
+  # keeps the build-sandbox default.
+  #
+  # Networking uses '--network-bridge=br<vlan>' (which implies
+  # '--network-veth' and private networking). Combined with
+  # '--private-users', systemd-nspawn creates the network namespace
+  # inside the container's user namespace (cloning 'CLONE_NEWNET' and
+  # 'CLONE_NEWUSER' together), so the container's root has
+  # 'CAP_NET_ADMIN' over its own network namespace and can manage the
+  # veth that nspawn creates for it. This replaces the upstream
+  # 'run-nspawn' helper, which pre-created the network namespace as
+  # host root (owned by the host's initial user namespace) and thus
+  # denied the user-namespaced container any network administration.
+  # The bridge 'br<vlan>' with the '.254' gateway address is created
+  # by the launch script before booting (see sandbox/launch.sh).
   host-launch-module = {
     nixpkgs.hostPlatform = host-system;
 
@@ -308,7 +325,46 @@ let
       # this value is honored without having to strip a default out of
       # the generated script.
       "--private-users=${toString private-users-base}:65536"
+
+      # Attach the container to the 'br<vlan>' bridge through a veth
+      # pair that systemd-nspawn creates. '--network-bridge' implies
+      # '--network-veth' and private networking; combined with
+      # '--private-users' above, nspawn creates the network namespace
+      # inside the container's user namespace so its root can
+      # administer the interface (see the note on 'host-launch-module'
+      # above). The bridge is created by the launch script (see
+      # sandbox/launch.sh) before the container boots. The
+      # container-side interface is named 'host0' by nspawn, which the
+      # networkd configuration below is matched against.
+      "--network-bridge=${bridge}"
     ];
+
+    # With '--network-bridge' systemd-nspawn names the container-side
+    # veth 'host0' (the upstream 'run-nspawn' path named it after the
+    # 'virtualisation.interfaces' key, 'eth1'). 'container-module'
+    # configures systemd-networkd against that 'eth1' name, which does
+    # not exist on the real launch path, so override the network
+    # definition here to match 'host0' with the same static address
+    # scheme. 'mkForce' replaces the 'eth1' entry from
+    # 'container-module'; the test path is unaffected because it does
+    # not import 'host-launch-module' and keeps the 'eth1' match.
+    systemd.network.networks = lib.mkForce {
+      "10-host0" = {
+        enable = true;
+        matchConfig.Name = "host0";
+        dns = dns-servers;
+        addresses = [
+          {
+            Address = "192.168.${toString vlan}.${toString node-number}/24";
+          }
+        ];
+        routes = [
+          {
+            Gateway = "192.168.${toString vlan}.254";
+          }
+        ];
+      };
+    };
 
     # Drop the user into the workspace on login. 'loginShellInit'
     # is sourced from '/etc/profile' by login shells (the console
@@ -383,6 +439,8 @@ let
       container-workspace-dir
       source-config
       setup-app
+      ipv4-subnet
+      bridge-ip
       ;
     # Template substitution requires strings; the mapped uid/gid are
     # integers (see 'mapped-user-uid'/'mapped-user-gid' above) so they
@@ -404,6 +462,18 @@ let
     bindfs = "${pkgs.bindfs}/bin/bindfs";
     fusermount = lib.getExe' pkgs.fuse3 "fusermount3";
     mountpoint = lib.getExe' pkgs.util-linux "mountpoint";
+    # Network setup tools, pulled from nixpkgs so the launcher is
+    # self-contained (mirroring 'sandbox/launch-qemu.sh'). 'ip' creates
+    # the bridge and assigns its gateway address (replacing the bridge
+    # that the upstream 'run-nspawn' helper used to create);
+    # 'iptables' installs the forwarding/masquerading rules (mirroring
+    # 'sandbox/setup.sh'); 'sysctl' enables ip forwarding. 'chattr'
+    # clears the immutable bit on 'var/empty' on teardown, replacing
+    # the cleanup 'run-nspawn' did so the root directory can be removed.
+    ip = lib.getExe' pkgs.iproute2 "ip";
+    iptables = lib.getExe' pkgs.iptables "iptables";
+    sysctl = lib.getExe' pkgs.procps "sysctl";
+    chattr = lib.getExe' pkgs.e2fsprogs "chattr";
   });
 
   # Integration test: boot the sandbox container inside a NixOS test
