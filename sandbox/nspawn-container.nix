@@ -180,6 +180,11 @@ in
         # Reuse the upstream 'run-nspawn' helper verbatim. It builds the
         # network namespace, the veth pairs and the systemd-nspawn
         # invocation; only the option surface above it is replaced.
+
+        # Todo: this script does not change ownership of the container's
+        # network device to the conatainer's root user when uids are
+        # remapped in the container. Feel free to download the nixpkgs
+        # source code to understand how it currently works.
         run-nspawn = pkgs.callPackage
           "${nixpkgs}/nixos/modules/virtualisation/nspawn-container/run-nspawn"
           { };
