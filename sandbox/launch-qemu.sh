@@ -43,11 +43,11 @@ if [ "$run" = "true" ]; then
   # 'container-workspace-dir' (then shared into the VM as
   # 'workspace-root' through a virtiofs mount declared in the VM
   # configuration, see sandbox/setup-qemu.nix). bindfs' '--map'
-  # option rewrites the host uid owning the launch directory to the
-  # VM user's uid, so that combined with virtiofsd's uid translation
-  # (the VM runs as root) the workspace appears owned by the VM's
-  # user inside the VM and writes are stored on the host as the
-  # launching user.
+  # option rewrites the host uid and gid owning the launch directory
+  # to the VM user's uid and gid, so that combined with virtiofsd's
+  # uid translation (the VM runs as root) the workspace appears owned
+  # by the VM's user inside the VM and writes are stored on the host
+  # as the launching user.
   # The mount is created as root so that the VM (also root) can
   # traverse it; a trap unmounts it on exit.
   #
@@ -55,8 +55,13 @@ if [ "$run" = "true" ]; then
   # (see sandbox/setup-qemu.nix), so they are always available
   # regardless of what is installed on the host. This mirrors the
   # systemd-nspawn launch path (see sandbox/launch.sh), which solves
-  # the same uid-remapping problem for bind mounts.
+  # the same uid/gid-remapping problem for bind mounts. The '--map'
+  # option takes a colon-separated list of 'from/to' pairs; group
+  # mappings must be prefixed with '@' (bindfs distinguishes users
+  # from groups that way), so the gid mapping is passed as
+  # '@<host_gid>/@<vm_gid>'.
   host_uid=$(stat -c %u .)
+  host_gid=$(stat -c %g .)
 
   # If a previous launch left the workspace mounted (for example the
   # script was re-run after the VM exited without the EXIT trap
@@ -69,9 +74,11 @@ if [ "$run" = "true" ]; then
   fi
 
   mkdir -p "${container-workspace-dir}"
-  # Todo: also map the mapped container group to the user's group
-  # (see the matching todo in sandbox/launch.sh).
-  sudo ${bindfs} --map="$host_uid/${vm-user-uid}" "$PWD" "${container-workspace-dir}"
+
+  # Map both the host uid to the VM user's uid and the host gid to the
+  # VM user's gid so that the workspace appears owned by the VM's user
+  # and group inside the VM, mirroring the nspawn launch path.
+  sudo ${bindfs} --map="$host_uid/${vm-user-uid}:@$host_gid/@${vm-user-gid}" "$PWD" "${container-workspace-dir}"
 
   # --- Host-side networking for the VM ---
   #

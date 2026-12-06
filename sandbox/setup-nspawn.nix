@@ -337,7 +337,19 @@ let
       # container-side interface is named 'host0' by nspawn, which the
       # networkd configuration below is matched against.
       "--network-bridge=${bridge}"
-    ];
+    ]
+    # Publish container ports on the host through systemd-nspawn's own
+    # '--port' option (which installs the DNAT rules natively). This
+    # requires private networking, which '--network-bridge' implies
+    # (see systemd-nspawn(1)). The option takes
+    # '[<protocol>:]<host-port>:<container-port>'; for each
+    # 'sandbox.port-forwarding' entry we emit
+    # '--port=<protocol>:<host-port>:<guest-port>'. This mirrors the
+    # 'qemu' path, where the same option is implemented through nft
+    # DNAT rules in 'sandbox/launch-qemu.sh' instead.
+    ++ (map
+      (rule: "--port=${rule.protocol}:${toString rule.host-port}:${toString rule.guest-port}")
+      sandbox-config.port-forwarding);
 
     # With '--network-bridge' systemd-nspawn names the container-side
     # veth 'host0' (the upstream 'run-nspawn' path named it after the

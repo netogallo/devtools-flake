@@ -131,27 +131,26 @@ let
       # (derived from 'vlan' and 'node-number'). The qemu-vm nixos
       # module only supports port forwarding through SLiRP's 'hostfwd',
       # which does not apply once the VM is attached to a bridge, so
-      # the forwarding is done on the host instead. 'systemd-nspawn'
-      # mode ignores this option for now.
-      # Todo: add port forwarding to nspawn containers as well. If
-      #   this is suported by nspawn, then rely on it for the implementation
-      #   by adding the relevant options to the nspawn CLI. Otherwise, use
-      #   nft to add the rules before launch and manually remove them on
-      #   shutdown.
+      # the forwarding is done on the host instead. In 'systemd-nspawn'
+      # mode the forwarding is handled by nspawn itself through its
+      # '--port' option (added to the nspawn CLI in
+      # 'sandbox/setup-nspawn.nix'), which installs the DNAT rules
+      # natively and tears them down on shutdown, so the launch script
+      # does not need to manage them.
       port-forwarding = mkOption {
         type = types.listOf (types.submodule {
           options = {
             host-port = mkOption {
               type = types.port;
               description = ''
-                The port on the host that is forwarded to the VM.
+                The port on the host that is forwarded to the sandbox.
               '';
             };
 
             guest-port = mkOption {
               type = types.port;
               description = ''
-                The port on the VM that receives the forwarded
+                The port on the sandbox that receives the forwarded
                 connections.
               '';
             };
@@ -167,12 +166,14 @@ let
         });
         default = [ ];
         description = ''
-          Ports to forward from the host to the sandbox VM, implemented
-          through nft DNAT rules in 'qemu' mode (see
-          'sandbox/launch-qemu.sh'). Each entry forwards 'host-port'
-          on the host to 'guest-port' on the VM over 'protocol'. Only
-          consulted when 'virtualisation-mode' is 'qemu'; ignored by
-          'systemd-nspawn' for now.
+          Ports to forward from the host to the sandbox. In 'qemu' mode
+          the forwarding is implemented through nft DNAT rules in
+          'sandbox/launch-qemu.sh'; in 'systemd-nspawn' mode it is
+          handled by nspawn's '--port' option (added to the nspawn CLI
+          in 'sandbox/setup-nspawn.nix'), which requires private
+          networking (provided by '--network-bridge'). Each entry
+          forwards 'host-port' on the host to 'guest-port' on the
+          sandbox over 'protocol'.
         '';
       };
 

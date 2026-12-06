@@ -70,17 +70,19 @@ if [ "$run" = "true" ]; then
   # at 'container-workspace-dir' (then bind-mounted into the container
   # as 'workspace-root' by the nspawn options). bindfs' '--map' option
   # rewrites the host uid and gid owning the launch directory to the
-  # container's mapped uid, so that combined with '--private-users'
-  # the workspace appears owned by the container's user inside the
-  # container. The mount is created as root so that the container's
-  # mapped users can traverse it; a trap unmounts it on exit.
+  # container's mapped uid and gid, so that combined with
+  # '--private-users' the workspace appears owned by the container's
+  # user inside the container. The mount is created as root so that
+  # the container's mapped users can traverse it; a trap unmounts it
+  # on exit.
   #
   # bindfs, fusermount and mountpoint are store paths from nixpkgs (see
   # sandbox/setup.nix), so they are always available regardless of what
-  # is installed on the host.
+  # is installed on the host. The '--map' option takes a
+  # colon-separated list of 'from/to' pairs; group mappings must be
+  # prefixed with '@' (bindfs distinguishes users from groups that way),
+  # so the gid mapping is passed as '@<host_gid>/@<mapped_gid>'.
   host_uid=$(stat -c %u .)
-
-  # Todo: the gid should also be remapped in the bind mount
   host_gid=$(stat -c %g .)
 
   # If a previous launch left the workspace mounted (for example the
@@ -98,8 +100,10 @@ if [ "$run" = "true" ]; then
 
   mkdir -p "${container-workspace-dir}"
 
-  # Todo: add a '--map' flag to also bind the gid
-  sudo ${bindfs} --map="$host_uid/${mapped-user-uid}" "$PWD" "${container-workspace-dir}"
+  # Map both the host uid to the container's mapped uid and the host
+  # gid to the container's mapped gid so that the workspace appears
+  # owned by the container's user and group inside the user namespace.
+  sudo ${bindfs} --map="$host_uid/${mapped-user-uid}:@$host_gid/@${mapped-user-gid}" "$PWD" "${container-workspace-dir}"
 
   # --- Host-side networking for the container ---
   #
