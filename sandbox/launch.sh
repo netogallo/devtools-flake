@@ -69,7 +69,7 @@ if [ "$run" = "true" ]; then
   # The workspace is exposed to the container through a bindfs mount
   # at 'container-workspace-dir' (then bind-mounted into the container
   # as 'workspace-root' by the nspawn options). bindfs' '--map' option
-  # rewrites the host uid owning the launch directory to the
+  # rewrites the host uid and gid owning the launch directory to the
   # container's mapped uid, so that combined with '--private-users'
   # the workspace appears owned by the container's user inside the
   # container. The mount is created as root so that the container's
@@ -79,6 +79,9 @@ if [ "$run" = "true" ]; then
   # sandbox/setup.nix), so they are always available regardless of what
   # is installed on the host.
   host_uid=$(stat -c %u .)
+
+  # Todo: the gid should also be remapped in the bind mount
+  host_gid=$(stat -c %g .)
 
   # If a previous launch left the workspace mounted (for example the
   # script was re-run after the container exited without the EXIT trap
@@ -94,7 +97,8 @@ if [ "$run" = "true" ]; then
   fi
 
   mkdir -p "${container-workspace-dir}"
-  # Todo: also map the mapped container group to the user's group
+
+  # Todo: add a '--map' flag to also bind the gid
   sudo ${bindfs} --map="$host_uid/${mapped-user-uid}" "$PWD" "${container-workspace-dir}"
 
   # --- Host-side networking for the container ---

@@ -133,6 +133,11 @@ let
       # which does not apply once the VM is attached to a bridge, so
       # the forwarding is done on the host instead. 'systemd-nspawn'
       # mode ignores this option for now.
+      # Todo: add port forwarding to nspawn containers as well. If
+      #   this is suported by nspawn, then rely on it for the implementation
+      #   by adding the relevant options to the nspawn CLI. Otherwise, use
+      #   nft to add the rules before launch and manually remove them on
+      #   shutdown.
       port-forwarding = mkOption {
         type = types.listOf (types.submodule {
           options = {
