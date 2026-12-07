@@ -173,6 +173,9 @@ in
     # the namespace are only meaningful within that namespace.
     virtualisation.systemd-nspawn.options = [
       "--machine=${config.system.name}"
+
+      # Todo: bind the nix daemon socket of the host so
+      #   nix inside the the container can update the store.
       "--bind-ro=/nix/store:/nix/store"
       "--capability=CAP_SETFCAP"
 
