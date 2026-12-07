@@ -174,9 +174,18 @@ in
     virtualisation.systemd-nspawn.options = [
       "--machine=${config.system.name}"
 
-      # Todo: bind the nix daemon socket of the host so
-      #   nix inside the the container can update the store.
+      # Bind the host's nix daemon socket directory into the container
+      # so 'nix' inside the container can reach the host's nix-daemon.
+      # The store itself is bind-mounted read-only below, so the
+      # container cannot write to it directly; going through the daemon
+      # (which runs as host root) is what lets the container update the
+      # store. The socket lives at the default nix daemon socket path
+      # ('/nix/var/nix/daemon-socket/socket'), so binding the directory
+      # at the same path makes the host daemon reachable without any
+      # per-container configuration. Read-only is sufficient: connecting
+      # to a unix socket does not write to the filesystem.
       "--bind-ro=/nix/store:/nix/store"
+      "--bind-ro=/nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket"
       "--capability=CAP_SETFCAP"
 
       # Send a READY=1 notification to a socket when the container is
