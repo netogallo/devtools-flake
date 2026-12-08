@@ -16,7 +16,7 @@
 */
 top@{ self, inputs, lib, config, flake-parts-lib, ... }:
 let
-  inherit (lib) types mkOption literalExpression;
+  inherit (lib) types mkOption literalExpression mkIf;
   inherit (flake-parts-lib) mkPerSystemOption;
   flake-config = config;
 
@@ -36,6 +36,12 @@ let
 
   ferngeist-spec = types.submodule ({ config, name, ... }:
   let
+    # Alias for this ferngeist instance's own config ('ferngeist-package',
+    # 'packages', ...). The NixOS module below takes its own 'config'
+    # argument (the container's NixOS config), which shadows this one;
+    # binding the alias here keeps the outer config reachable by name.
+    ferngeist-config = config;
+
     # The NixOS module contributed by this ferngeist instance. It
     # installs the ferngeist gateway (built from the pinned source)
     # plus any additional 'packages' configured by the user; the
@@ -44,19 +50,69 @@ let
     # the container's package set through its own arguments) and is
     # derived solely from the readonly options below, so it does not
     # introduce a self-reference cycle.
-    nixos-module = { pkgs, ... }: {
-      environment.systemPackages =
-        [ (config.ferngeist-package pkgs) ] ++ config.packages pkgs;
+    #
+    # In addition to installing the package, the module exposes a
+    # NixOS configuration option
+    # ('devtools-flake.ferngeist-acp-gateway.<name>.daemon.enable')
+    # that, when enabled, hoists the ferngeist gateway as a systemd
+    # service named '<name>-ferngeist-gateway' running
+    # 'ferngeist-gateway daemon run --lan', and opens firewall port
+    # 5788 so the gateway is reachable from the host. See
+    # 'examples/flakeModule.nix' for reference on how this option is
+    # to be used.
+    nixos-module = { pkgs, config, lib, ... }:
+    let
+      # The NixOS config of the container this module is imported into.
+      # 'daemon-cfg' reads the option declared below from it. The outer
+      # ferngeist instance config is reachable as 'ferngeist-config'
+      # (aliased in the enclosing 'let').
+      daemon-cfg =
+        config.devtools-flake.ferngeist-acp-gateway.${name}.daemon;
+      ferngeist-pkg = ferngeist-config.ferngeist-package pkgs;
+    in
+    {
+      options.devtools-flake.ferngeist-acp-gateway.${name}.daemon = {
+        enable = mkOption {
+          type = types.bool;
+          default = false;
+          description = ''
+            Enable the ferngeist gateway daemon inside the container.
+            When enabled, the gateway is hoisted as a systemd service
+            named '<name>-ferngeist-gateway' running
+            'ferngeist-gateway daemon run --lan' from the configured
+            ferngeist gateway package, and firewall port 5788 is
+            opened so the gateway is reachable from the host (see the
+            sandbox's 'port-forwarding').
+          '';
+        };
+      };
 
-      # Todo: this module should include an option to configure
-      # the ferngeist gateway service. The service is spawned
-      # by running 'ferngeist-gateway daemon run --lan" from
-      # the generated ferngeist-package. This should be hoisted
-      # as a systemd service named '<name>-ferngeist-gateway'.
-      # If this service is enabled, also open the firewall
-      # port 5788
-      # See 'examples/flakeModule.nix' for reference on how this
-      # option is to be used.
+      config = {
+        environment.systemPackages =
+          [ ferngeist-pkg ] ++ ferngeist-config.packages pkgs;
+
+        # Hoist the ferngeist gateway as a systemd service running in
+        # LAN mode. The service is only added when the daemon is
+        # enabled so that merely importing this module (e.g. by a
+        # sandbox that only wants the package) does not start it.
+        systemd.services."${name}-ferngeist-gateway" = mkIf daemon-cfg.enable {
+          description = "ferngeist-acp-gateway daemon (${name})";
+          wantedBy = [ "multi-user.target" ];
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
+          serviceConfig = {
+            ExecStart =
+              "${ferngeist-pkg}/bin/ferngeist-gateway daemon run --lan";
+            Restart = "on-failure";
+          };
+        };
+
+        # Open the gateway's listening port so connections forwarded
+        # from the host reach the daemon (the sandbox's own firewall
+        # rules only cover 'port-forwarding', not the gateway port).
+        networking.firewall.allowedTCPPorts =
+          mkIf daemon-cfg.enable [ 5788 ];
+      };
     };
   in
   {

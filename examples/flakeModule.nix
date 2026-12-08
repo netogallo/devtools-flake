@@ -116,9 +116,11 @@ in
           config = {
             environment.systemPackages = with pkgs; [ tmux wget ];
 
-            # Todo: The ferngeist-acp-gateway module that was included
-            # previously should expos a nixos configuration option
-            # to configure the ferngeist daemon.
+            # Configure the ferngeist daemon. This enables the
+            # '<name>-ferngeist-gateway' systemd service (running
+            # 'ferngeist-gateway daemon run --lan') inside the
+            # container and opens firewall port 5788, exposed here
+            # through the sandbox's 'port-forwarding'.
             devtools-flake.ferngeist-acp-gateway.prelude-ferngeist = {
               daemon = {
                 enable = true;
