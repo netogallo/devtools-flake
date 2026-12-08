@@ -118,6 +118,96 @@ in
       ];
     };
 
+    # A sandbox running the 'opencode' configuration inside a
+    # systemd-nspawn container instead of a QEMU virtual machine (see
+    # 'virtualisation-mode'). The resulting app is
+    # 'devtools/opencode-sandbox-nspawn'.
+    config.development-tools.sandbox.test-nspawn = {
+      enable = true;
+      node-number = 66;
+      virtualisation-mode = "systemd-nspawn";
+      port-forwarding = [
+
+        # Todo: this is still not resolved. The traffic is not
+        # forwarded from the host to this guest VM. See this example
+        # running from the host:
+        # [nix-shell:~/Projects/devtools-flake]$ wget 127.0.0.1:8000
+        # Prepended http:// to '127.0.0.1:8000'
+        # --2026-12-08 16:09:12--  http://127.0.0.1:8000/
+        # Connecting to 127.0.0.1:8000... failed: Connection refused.
+        # 
+        # [nix-shell:~/Projects/devtools-flake]$ wget 192.168.42.66:8000
+        # Prepended http:// to '192.168.42.66:8000'
+        # --2026-12-08 16:09:25--  http://192.168.42.66:8000/
+        # Connecting to 192.168.42.66:8000... connected.
+        # HTTP request sent, awaiting response... 200 OK
+        # Length: 6 [text/html]
+        # Saving to: ‘index.html’
+        # 
+        # index.html                              100%[============================================================================>]       6  --.-KB/s    in 0s      
+        # 
+        # 2026-12-08 16:09:25 (1.12 MB/s) - ‘index.html’ saved [6/6]
+        # 
+        # It seems that the "--port" flag passed to nspawn in setup-nspawn.nix
+        # is either not adding the necessary firewall rules or is not being
+        # passed correctly to nspawn. Investigate and resolve this issue.
+        # As reference, the firewall rules in the host look like this while
+        # the container is running:
+        #
+        # [netogallo@nixos:~/Projects/devtools-flake]$ sudo iptables -L -v -n --line-numbers
+        # [sudo] password for netogallo: 
+        # Chain INPUT (policy ACCEPT 0 packets, 0 bytes)
+        # num   pkts bytes target     prot opt in     out     source               destination         
+        # 1    1361K 2074M nixos-fw   all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+        # 
+        # Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
+        # num   pkts bytes target     prot opt in     out     source               destination         
+        # 1       28 11708 ACCEPT     all  --  *      br42    0.0.0.0/0            0.0.0.0/0           
+        # 2     5565 5910K ACCEPT     all  --  *      br42    0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+        # 3     3494 6632K ACCEPT     all  --  br42   *       0.0.0.0/0            0.0.0.0/0           
+        # 
+        # Chain OUTPUT (policy ACCEPT 0 packets, 0 bytes)
+        # num   pkts bytes target     prot opt in     out     source               destination         
+        # 
+        # Chain nixos-drop (0 references)
+        # num   pkts bytes target     prot opt in     out     source               destination         
+        # 1        0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+        # 
+        # Chain nixos-fw (1 references)
+        # num   pkts bytes target     prot opt in     out     source               destination         
+        # 1     196K  601M nixos-fw-accept  all  --  lo     *       0.0.0.0/0            0.0.0.0/0           
+        # 2    1164K 1473M nixos-fw-accept  all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+        # 3        0     0 nixos-fw-accept  tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:53
+        # 4        0     0 nixos-fw-accept  icmp --  *      *       0.0.0.0/0            0.0.0.0/0            icmptype 8
+        # 5        0     0 nixos-fw-accept  tcp  --  *      *       10.42.0.0/24         0.0.0.0/0            tcp dpt:22
+        # 6        0     0 nixos-fw-accept  tcp  --  *      *       10.42.0.0/24         0.0.0.0/0            tcp dpt:5353
+        # 7     1579  101K nixos-fw-log-refuse  all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+        # 
+        # Chain nixos-fw-accept (6 references)
+        # num   pkts bytes target     prot opt in     out     source               destination         
+        # 1    1360K 2074M ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+        # 
+        # Chain nixos-fw-log-refuse (1 references)
+        # num   pkts bytes target     prot opt in     out     source               destination         
+        # 1      676 26046 nixos-fw-refuse  all  --  *      *       0.0.0.0/0            0.0.0.0/0            PKTTYPE != unicast
+        # 2      903 75222 nixos-fw-refuse  all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+        # 
+        # Chain nixos-fw-refuse (2 references)
+        # num   pkts bytes target     prot opt in     out     source               destination         
+        # 1     1579  101K DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+        { host-port = 8000; guest-port = 8000; protocol = "tcp"; }
+      ];
+      nixos-modules = [
+        config.development-tools.opencode.opencode.nixos-module
+        config.development-tools.ferngeist-acp-gateway.prelude-ferngeist.nixos-module
+        ({ pkgs, ... }: {
+          config = {
+            environment.systemPackages = with pkgs; [ tmux wget ];
+          };
+        })
+      ];
+    };
+
     config.development-tools.sandbox.test-qemu = {
       enable = true;
       virtualisation-mode = "qemu";
