@@ -84,6 +84,7 @@ in
       # 'sandbox/launch-qemu.sh'.
       port-forwarding = [
         { host-port = 5788; guest-port = 5788; protocol = "tcp"; }
+        { host-port = 5789; guest-port = 5789; protocol = "tcp"; }
       ];
       nixos-modules = [
         config.development-tools.opencode.opencode.nixos-module
@@ -103,15 +104,12 @@ in
       enable = true;
       node-number = 3;
       virtualisation-mode = "systemd-nspawn";
-      # Forward host port 8080 to the container's port 80 (see
-      # 'port-forwarding' in sandbox/config.nix). In 'systemd-nspawn'
-      # mode the forwarding is handled by nspawn's own '--port' option
-      # (added to the nspawn CLI in 'sandbox/setup-nspawn.nix').
       port-forwarding = [
-        #{ host-port = 5788; guest-port = 5788; protocol = "tcp"; }
+        { host-port = 5788; guest-port = 5788; protocol = "tcp"; }
       ];
       nixos-modules = [
         config.development-tools.opencode.opencode.nixos-module
+        config.development-tools.ferngeist-acp-gateway.prelude-ferngeist.nixos-module
         ({ pkgs, ... }: {
           config = {
             environment.systemPackages = with pkgs; [ tmux wget ];
