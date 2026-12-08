@@ -109,10 +109,21 @@ in
       ];
       nixos-modules = [
         config.development-tools.opencode.opencode.nixos-module
+
+        # This adds the ferngeist-acp-gateway.prelude-ferngeist nixos configuration option
         config.development-tools.ferngeist-acp-gateway.prelude-ferngeist.nixos-module
         ({ pkgs, ... }: {
           config = {
             environment.systemPackages = with pkgs; [ tmux wget ];
+
+            # Todo: The ferngeist-acp-gateway module that was included
+            # previously should expos a nixos configuration option
+            # to configure the ferngeist daemon.
+            devtools-flake.ferngeist-acp-gateway.prelude-ferngeist = {
+              daemon = {
+                enable = true;
+              };
+            };
           };
         })
       ];

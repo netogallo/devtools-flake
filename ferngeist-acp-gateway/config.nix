@@ -47,6 +47,16 @@ let
     nixos-module = { pkgs, ... }: {
       environment.systemPackages =
         [ (config.ferngeist-package pkgs) ] ++ config.packages pkgs;
+
+      # Todo: this module should include an option to configure
+      # the ferngeist gateway service. The service is spawned
+      # by running 'ferngeist-gateway daemon run --lan" from
+      # the generated ferngeist-package. This should be hoisted
+      # as a systemd service named '<name>-ferngeist-gateway'.
+      # If this service is enabled, also open the firewall
+      # port 5788
+      # See 'examples/flakeModule.nix' for reference on how this
+      # option is to be used.
     };
   in
   {
