@@ -241,6 +241,23 @@ let
     networking.useHostResolvConf = false;
     services.resolved.enable = true;
 
+    # Open the VM's firewall for the ports forwarded from the host
+    # (see 'port-forwarding' in sandbox/config.nix). The launch script
+    # DNATs inbound connections to the VM's address, but the DNATed
+    # traffic still traverses the VM's own NixOS firewall (the
+    # 'nixos-fw' INPUT chain), which drops it unless the 'guest-port'
+    # is explicitly allowed. Mirror the 'guest-port' of each forwarding
+    # entry into 'allowedTCPPorts'/'allowedUDPPorts' so the forwarded
+    # traffic reaches the listening service without forcing the user to
+    # disable the VM's firewall. Mirrors the same configuration in
+    # 'sandbox/setup-nspawn.nix'.
+    networking.firewall.allowedTCPPorts =
+      lib.map (rule: rule.guest-port)
+        (lib.filter (rule: rule.protocol == "tcp") sandbox-config.port-forwarding);
+    networking.firewall.allowedUDPPorts =
+      lib.map (rule: rule.guest-port)
+        (lib.filter (rule: rule.protocol == "udp") sandbox-config.port-forwarding);
+
     systemd.network = {
       enable = true;
       networks."10-eth0" = {

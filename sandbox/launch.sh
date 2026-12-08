@@ -147,8 +147,15 @@ if [ "$run" = "true" ]; then
 
   # Let the container's traffic leave through the host's interfaces,
   # let the replies come back in, and masquerade the subnet so replies
-  # find their way back through the host.
+  # find their way back through the host. 'FORWARD -o ${bridge} -j
+  # ACCEPT' additionally allows new inbound connections to the
+  # container, which is what the port-forwarding DNAT rules installed
+  # by systemd-nspawn's '--port' option (see sandbox/setup-nspawn.nix)
+  # rely on: without it, DNATed SYN packets matching no other rule are
+  # dropped whenever the host's FORWARD policy is not ACCEPT. Mirrors
+  # the same rule in 'sandbox/launch-qemu.sh'.
   ensure_rule FORWARD -i ${bridge} -j ACCEPT
+  ensure_rule FORWARD -o ${bridge} -j ACCEPT
   ensure_rule FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
   ensure_rule POSTROUTING -t nat -s ${ipv4-subnet} ! -o ${bridge} -j MASQUERADE
 
@@ -189,6 +196,7 @@ if [ "$run" = "true" ]; then
   cleanup() {
     sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true
     remove_rule FORWARD -i ${bridge} -j ACCEPT
+    remove_rule FORWARD -o ${bridge} -j ACCEPT
     remove_rule FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
     remove_rule POSTROUTING -t nat -s ${ipv4-subnet} ! -o ${bridge} -j MASQUERADE
     sudo ${chattr} -i "${container-root-dir}/var/empty" 2>/dev/null || true

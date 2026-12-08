@@ -105,50 +105,6 @@ in
       node-number = 3;
       virtualisation-mode = "systemd-nspawn";
       port-forwarding = [
-        # Todo: the guest launch code is incomplete as the necessary
-        # firewall rules are not added to the host. Look at the code and
-        # identify the issue. Below is a dump
-        # of the host's rules after spawning the guest:
-        # [netogallo@nixos:~/Projects/devtools-flake]$ sudo iptables -L -v -n --line-numbers
-        # [sudo] password for netogallo: 
-        # Chain INPUT (policy ACCEPT 0 packets, 0 bytes)
-        # num   pkts bytes target     prot opt in     out     source               destination         
-        # 1      706  193K nixos-fw   all  --  *      *       0.0.0.0/0            0.0.0.0/0           
-        # 
-        # Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
-        # num   pkts bytes target     prot opt in     out     source               destination         
-        # 1       17  7696 ACCEPT     all  --  *      br42    0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
-        # 2       17  2923 ACCEPT     all  --  br42   *       0.0.0.0/0            0.0.0.0/0           
-        # 
-        # Chain OUTPUT (policy ACCEPT 0 packets, 0 bytes)
-        # num   pkts bytes target     prot opt in     out     source               destination         
-        # 
-        # Chain nixos-drop (0 references)
-        # num   pkts bytes target     prot opt in     out     source               destination         
-        # 1        0     0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
-        # 
-        # Chain nixos-fw (1 references)
-        # num   pkts bytes target     prot opt in     out     source               destination         
-        # 1        0     0 nixos-fw-accept  all  --  lo     *       0.0.0.0/0            0.0.0.0/0           
-        # 2      641  189K nixos-fw-accept  all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
-        # 3        0     0 nixos-fw-accept  tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:53
-        # 4        0     0 nixos-fw-accept  icmp --  *      *       0.0.0.0/0            0.0.0.0/0            icmptype 8
-        # 5        0     0 nixos-fw-accept  tcp  --  *      *       10.42.0.0/24         0.0.0.0/0            tcp dpt:22
-        # 6        0     0 nixos-fw-accept  tcp  --  *      *       10.42.0.0/24         0.0.0.0/0            tcp dpt:5353
-        # 7       65  4532 nixos-fw-log-refuse  all  --  *      *       0.0.0.0/0            0.0.0.0/0           
-        # 
-        # Chain nixos-fw-accept (6 references)
-        # num   pkts bytes target     prot opt in     out     source               destination         
-        # 1      641  189K ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0           
-        # 
-        # Chain nixos-fw-log-refuse (1 references)
-        # num   pkts bytes target     prot opt in     out     source               destination         
-        # 1       40  2190 nixos-fw-refuse  all  --  *      *       0.0.0.0/0            0.0.0.0/0            PKTTYPE != unicast
-        # 2       25  2342 nixos-fw-refuse  all  --  *      *       0.0.0.0/0            0.0.0.0/0           
-        # 
-        # Chain nixos-fw-refuse (2 references)
-        # num   pkts bytes target     prot opt in     out     source               destination         
-        # 1       65  4532 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
         { host-port = 5788; guest-port = 5788; protocol = "tcp"; }
       ];
       nixos-modules = [
@@ -157,12 +113,6 @@ in
         ({ pkgs, ... }: {
           config = {
             environment.systemPackages = with pkgs; [ tmux wget ];
-
-            # Todo: guest needs to open the firewall ports
-            # defined in the 'port-forwarding' section. Otherwise
-            # traffic gets dropped as the guest runs it's own
-            # firewall.
-            networking.firewall.enable = false;
           };
         })
       ];
