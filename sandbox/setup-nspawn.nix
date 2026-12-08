@@ -70,6 +70,12 @@ let
   # sandbox/setup-qemu.nix.
   bridge-ip = "192.168.${toString vlan}.254";
 
+  # The static address the container takes on its 'host0' interface
+  # (assigned by 'container-module'/'host-launch-module' below). Used to
+  # build the port-forwarding DNAT ruleset loaded by the launch script,
+  # mirroring 'vm-ip' in sandbox/setup-qemu.nix.
+  container-ip = "192.168.${toString vlan}.${toString node-number}";
+
   # Public resolvers used by the container. They are reachable
   # through the forwarding/masquerading configured by the
   # 'setup nat activate' mode.
@@ -77,6 +83,39 @@ let
     "1.1.1.1"
     "9.9.9.9"
   ];
+
+  # The nft table that holds the port-forwarding DNAT rules installed by
+  # the launch script, mirroring 'sandbox/setup-qemu.nix'. Namespaced
+  # per sandbox instance so concurrent sandboxes do not collide and
+  # teardown can flush the whole table.
+  nft-table = "inet tikal-sandbox-${sandbox-name}";
+
+  # The nft ruleset loaded by the launch script to forward the ports
+  # configured through 'sandbox.port-forwarding' from the host to the
+  # container. Unlike systemd-nspawn's own '--port' option (which is no
+  # longer used, see the note on 'virtualisation.systemd-nspawn.options'
+  # below), this installs DNAT rules in BOTH the 'prerouting' chain
+  # (external inbound traffic to the host port) and the 'output' chain
+  # (locally-generated traffic to '127.0.0.1' or any of the host's own
+  # addresses). The 'output' rule is scoped to 'oifname "lo"' so it
+  # only matches traffic destined to a local address (whose route goes
+  # through the loopback interface) and does not hijack the host's
+  # other outbound traffic to the same port on external hosts. The
+  # reverse translation for reply traffic is handled automatically by
+  # conntrack, and the forwarding itself is allowed by the iptables
+  # FORWARD rules installed alongside. Built here (in Nix) so the launch
+  # script only has to load it with 'nft -f -' after deleting any
+  # previous instance of the table. Mirrors 'nft-forward-ruleset' in
+  # sandbox/setup-qemu.nix, which uses the same scheme (with 'vm-ip'
+  # instead of 'container-ip').
+  nft-forward-ruleset = ''
+    add table ${nft-table}
+    add chain ${nft-table} prerouting { type nat hook prerouting priority dstnat; policy accept; }
+    add chain ${nft-table} output { type nat hook output priority dstnat; policy accept; }
+  '' + lib.concatMapStringsSep "\n" (rule: ''
+    add rule ${nft-table} prerouting ${rule.protocol} dport ${toString rule.host-port} dnat to ${container-ip}:${toString rule.guest-port}
+    add rule ${nft-table} output oifname "lo" ${rule.protocol} dport ${toString rule.host-port} dnat to ${container-ip}:${toString rule.guest-port}
+  '') sandbox-config.port-forwarding;
 
   # This hack will definetely earn me prision time, but I have no choice.
   # The goal is to have the root filesystem of the container to reside
@@ -354,19 +393,27 @@ let
       # container-side interface is named 'host0' by nspawn, which the
       # networkd configuration below is matched against.
       "--network-bridge=${bridge}"
-    ]
-    # Publish container ports on the host through systemd-nspawn's own
-    # '--port' option (which installs the DNAT rules natively). This
-    # requires private networking, which '--network-bridge' implies
-    # (see systemd-nspawn(1)). The option takes
-    # '[<protocol>:]<host-port>:<container-port>'; for each
-    # 'sandbox.port-forwarding' entry we emit
-    # '--port=<protocol>:<host-port>:<guest-port>'. This mirrors the
-    # 'qemu' path, where the same option is implemented through nft
-    # DNAT rules in 'sandbox/launch-qemu.sh' instead.
-    ++ (map
-      (rule: "--port=${rule.protocol}:${toString rule.host-port}:${toString rule.guest-port}")
-      sandbox-config.port-forwarding);
+    ];
+
+    # Note: port forwarding is NOT implemented through systemd-nspawn's
+    # own '--port' option here. nspawn's '--port' installs DNAT rules
+    # through nftables (in the 'io.systemd.nat' table) in a 'prerouting'
+    # chain and an 'output' chain, but its 'output' rule explicitly
+    # excludes '127.0.0.1/8' (see sd_nfnl_message_new_dnat_rule_out in
+    # systemd's firewall-util.c). As a result connections to
+    # '127.0.0.1:<host-port>' on the host itself are never forwarded to
+    # the container (the SYN matches no listener and the host replies
+    # with RST, i.e. 'Connection refused'), even though connections to
+    # the container's direct IP work. That breaks the Docker-style
+    # 'forward localhost on the host' expectation users have of
+    # 'port-forwarding'. Instead, the launch script installs its own nft
+    # DNAT rules (built in 'nft-forward-ruleset' above) in BOTH the
+    # 'prerouting' and the 'output' chains, with the 'output' rule
+    # scoped to 'oifname "lo"' so it covers '127.0.0.1' (and the host's
+    # own addresses) without hijacking the host's other outbound traffic
+    # to the same port. See sandbox/launch.sh and the matching
+    # implementation in 'sandbox/launch-qemu.sh' (which uses the same
+    # scheme).
 
     # With '--network-bridge' systemd-nspawn names the container-side
     # veth 'host0' (the upstream 'run-nspawn' path named it after the
@@ -470,6 +517,8 @@ let
       setup-app
       ipv4-subnet
       bridge-ip
+      nft-table
+      nft-forward-ruleset
       ;
     # Template substitution requires strings; the mapped uid/gid are
     # integers (see 'mapped-user-uid'/'mapped-user-gid' above) so they
@@ -496,11 +545,14 @@ let
     # the bridge and assigns its gateway address (replacing the bridge
     # that the upstream 'run-nspawn' helper used to create);
     # 'iptables' installs the forwarding/masquerading rules (mirroring
-    # 'sandbox/setup.sh'); 'sysctl' enables ip forwarding. 'chattr'
+    # 'sandbox/setup.sh'); 'nft' loads the port-forwarding DNAT ruleset
+    # (built in 'nft-forward-ruleset' above, mirroring
+    # 'sandbox/launch-qemu.sh'); 'sysctl' enables ip forwarding. 'chattr'
     # clears the immutable bit on 'var/empty' on teardown, replacing
     # the cleanup 'run-nspawn' did so the root directory can be removed.
     ip = lib.getExe' pkgs.iproute2 "ip";
     iptables = lib.getExe' pkgs.iptables "iptables";
+    nft = lib.getExe' pkgs.nftables "nft";
     sysctl = lib.getExe' pkgs.procps "sysctl";
     chattr = lib.getExe' pkgs.e2fsprogs "chattr";
   });

@@ -162,11 +162,24 @@ let
   # allowed by the iptables FORWARD rules installed alongside. Built
   # here (in Nix) so the launch script only has to load it with
   # 'nft -f -' after deleting any previous instance of the table.
+  #
+  # DNAT rules are installed in BOTH the 'prerouting' chain (external
+  # inbound traffic to the host port) and the 'output' chain
+  # (locally-generated traffic to '127.0.0.1' or any of the host's own
+  # addresses, scoped to 'oifname "lo"' so the host's other outbound
+  # traffic to the same port is not hijacked). Without the 'output'
+  # chain, 'wget 127.0.0.1:<host-port>' on the host would reach no
+  # listener and fail with 'Connection refused', since locally-generated
+  # traffic does not traverse 'prerouting'. The same scheme is used by
+  # the 'systemd-nspawn' path (see 'nft-forward-ruleset' in
+  # sandbox/setup-nspawn.nix).
   nft-forward-ruleset = ''
     add table ${nft-table}
     add chain ${nft-table} prerouting { type nat hook prerouting priority dstnat; policy accept; }
+    add chain ${nft-table} output { type nat hook output priority dstnat; policy accept; }
   '' + lib.concatMapStringsSep "\n" (rule: ''
     add rule ${nft-table} prerouting ${rule.protocol} dport ${toString rule.host-port} dnat to ${vm-ip}:${toString rule.guest-port}
+    add rule ${nft-table} output oifname "lo" ${rule.protocol} dport ${toString rule.host-port} dnat to ${vm-ip}:${toString rule.guest-port}
   '') sandbox-config.port-forwarding;
 
   # The portable part of the VM's NixOS configuration: the user

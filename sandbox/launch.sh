@@ -159,6 +159,24 @@ if [ "$run" = "true" ]; then
   ensure_rule FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
   ensure_rule POSTROUTING -t nat -s ${ipv4-subnet} ! -o ${bridge} -j MASQUERADE
 
+  # Install the port-forwarding DNAT rules (built in
+  # 'sandbox/setup-nspawn.nix' from 'sandbox.port-forwarding'). The
+  # ruleset adds DNAT rules to both the 'prerouting' chain (external
+  # inbound traffic to the host port) and the 'output' chain
+  # (locally-generated traffic to '127.0.0.1' or any of the host's own
+  # addresses, scoped to 'oifname "lo"' so the host's other outbound
+  # traffic to the same port is not hijacked). This replaces
+  # systemd-nspawn's own '--port' option, whose 'output' rule
+  # explicitly excludes '127.0.0.1/8' and therefore cannot forward
+  # connections to localhost on the host (see the note on
+  # 'virtualisation.systemd-nspawn.options' in sandbox/setup-nspawn.nix).
+  # The whole per-instance table is replaced so re-runs do not
+  # accumulate rules. Mirrors 'sandbox/launch-qemu.sh'.
+  sudo ${nft} delete table ${nft-table} 2>/dev/null || true
+  sudo ${nft} -f - <<'NFT_RULESET' || true
+${nft-forward-ruleset}
+NFT_RULESET
+
   # The container runs inside its own user namespace with
   # '--private-users=<base>:65536'; the container's root (uid 0) maps
   # to the host uid 'private-users-base'. The root filesystem must be
@@ -195,6 +213,7 @@ if [ "$run" = "true" ]; then
   # teardown.
   cleanup() {
     sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true
+    sudo ${nft} delete table ${nft-table} 2>/dev/null || true
     remove_rule FORWARD -i ${bridge} -j ACCEPT
     remove_rule FORWARD -o ${bridge} -j ACCEPT
     remove_rule FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
