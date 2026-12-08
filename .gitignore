@@ -11,3 +11,6 @@ opencode-root
 *.qcow2
 scratch
 __pycache__
+logs
+ferngeist-gateway
+ferngeist-gateway.db*
