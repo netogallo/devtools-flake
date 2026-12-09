@@ -24,7 +24,7 @@ let
   # It is a Go module (see go.mod); 'buildGoModule' is used to build
   # it, so the source is consumed verbatim and the vendored Go
   # modules are fetched by the nix tooling.
-  ferngeist-src = devtools-flake.ferngeist-acp-gateway;
+  ferngeist-src = devtools-flake.inputs.ferngeist-acp-gateway;
 
   # A short version string derived from the pinned source rev, used
   # to satisfy the '-X main.buildVersion' ldflag that the ferngeist
