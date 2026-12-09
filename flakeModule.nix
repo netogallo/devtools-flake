@@ -17,7 +17,7 @@ let
   inherit (flake-parts-lib) mkPerSystemOption;
   perSystem = { system, ... }:
   let
-    inherit (inputs) nixpkgs tikal-prelude;
+    inherit (self.inputs) nixpkgs tikal-prelude;
   in
     {
       config._module.args = {
