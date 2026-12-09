@@ -20,8 +20,13 @@
     };
   };
 
-  outputs = inputs@{ flake-parts, nixpkgs, tikal-prelude, ferngeist-acp-gateway, ... }:
-    flake-parts.lib.mkFlake { inherit inputs; } ({ flake-parts-lib, ... }: {
+  outputs = inputs@{ self, flake-parts, nixpkgs, tikal-prelude, ferngeist-acp-gateway, ... }:
+  flake-parts.lib.mkFlake { inherit inputs; } ({ flake-parts-lib, ... }:
+    let
+      inherit (flake-parts-lib) importApply;
+      flakeModule = importApply ./flakeModule.nix { devtools-flake = self; };
+    in
+    {
       imports = [
         #./flakeModule.nix
         # To import an internal flake module: ./other.nix
@@ -38,7 +43,7 @@
       };
       flake = flake-parts.lib.mkFlake { inherit inputs; } {
         imports = [
-          ./flakeModule.nix
+          flakeModule
           ./examples/flakeModule.nix
         ];
         systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" "x86_64-darwin" ];
@@ -46,7 +51,7 @@
         # agnostic ones like nixosModule and system-enumerating ones, although
         # those are more easily expressed in perSystem.
         flake = {
-          flakeModules.default = ./flakeModule.nix;
+          flakeModules.default = flakeModule;
         };
       };
     });

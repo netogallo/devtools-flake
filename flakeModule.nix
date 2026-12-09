@@ -1,4 +1,4 @@
-{ self, inputs, lib, flake-parts-lib, ... }:
+{ devtools-flake, ... }: { self, inputs, lib, flake-parts-lib, ... }:
 let
   imports = [
     ./presets/flakeModule.nix
@@ -17,7 +17,7 @@ let
   inherit (flake-parts-lib) mkPerSystemOption;
   perSystem = { system, ... }:
   let
-    inherit (self.inputs) nixpkgs tikal-prelude;
+    inherit (devtools-flake.inputs) nixpkgs tikal-prelude;
   in
     {
       config._module.args = {
