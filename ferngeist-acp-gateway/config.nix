@@ -14,7 +14,7 @@
 *   following the same style used by 'opencode' (see
 *   opencode/config.nix) and 'sandbox' (see sandbox/config.nix).
 */
-top@{ self, inputs, lib, config, flake-parts-lib, ... }:
+top@{ self, inputs, devtools-flake, lib, config, flake-parts-lib, ... }:
 let
   inherit (lib) types mkOption literalExpression mkIf;
   inherit (flake-parts-lib) mkPerSystemOption;
@@ -24,7 +24,7 @@ let
   # It is a Go module (see go.mod); 'buildGoModule' is used to build
   # it, so the source is consumed verbatim and the vendored Go
   # modules are fetched by the nix tooling.
-  ferngeist-src = inputs.ferngeist-acp-gateway;
+  ferngeist-src = devtools-flake.ferngeist-acp-gateway;
 
   # A short version string derived from the pinned source rev, used
   # to satisfy the '-X main.buildVersion' ldflag that the ferngeist

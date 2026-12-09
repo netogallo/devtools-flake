@@ -22,6 +22,7 @@ let
     {
       config._module.args = {
         inherit (inputs) nixpkgs;
+        inherit devtools-flake;
         # The tikal-prelude overlay is applied to the host's package set
         # below; it is also exposed as a module argument so that the
         # sandbox setup modules (sandbox/setup-nspawn.nix and
