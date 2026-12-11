@@ -56,9 +56,14 @@ if [[ "$nat" = "true" && "$activate" = "true" ]]; then
   sysctl -w net.ipv4.ip_forward=1
   sysctl -w net.ipv6.conf.all.forwarding=1
 
+  # Todo: create dedicated chains in the necessary tables to hold
+  # the firewall rules for the sandbox. Name the chains devtools-<sandbox name>
   echo "Ensuring firewall rules for the container's bridge '${bridge}'..."
   # Let the container's traffic leave through the host's
   # interfaces and let the replies come back in.
+
+  # Todo: Check if nft is availabe in the host system and use it if so. Fallback to
+  # iptables otherwise
   ensure-rule iptables FORWARD -i ${bridge} -j ACCEPT
   ensure-rule iptables FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
   # Masquerade the container's traffic so that replies find

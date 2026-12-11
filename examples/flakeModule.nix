@@ -107,6 +107,13 @@ in
       port-forwarding = [
         { host-port = 5788; guest-port = 5788; protocol = "tcp"; }
       ];
+      host-firewall-management = {
+
+        # Todo: this option controlls wether the sandbox's launch
+        # script automatically adds the necessary firewall rules
+        # to ferry traffic to/from the sandbox and the internet.
+        enable = true;
+      };
       nixos-modules = [
         config.development-tools.opencode.opencode.nixos-module
 

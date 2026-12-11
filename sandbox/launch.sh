@@ -130,6 +130,9 @@ if [ "$run" = "true" ]; then
     fi
   }
 
+  # Todo: all networking setup should be moved to the setup.sh script
+  # call that script to perform the setup. Networking setup should
+  # only happen if 'host-firewall-management' is enabled.
   # Create the bridge for the vlan if it does not exist yet, assign it
   # the gateway address ('.254') and bring it up. The bridge is shared
   # across containers on the same vlan, so it is created idempotently
@@ -154,6 +157,9 @@ if [ "$run" = "true" ]; then
   # rely on: without it, DNATed SYN packets matching no other rule are
   # dropped whenever the host's FORWARD policy is not ACCEPT. Mirrors
   # the same rule in 'sandbox/launch-qemu.sh'.
+
+  # Todo: all firewall related setup should live in setup.sh. This script
+  # should invoke that script to activate/deactivate said setup.
   ensure_rule FORWARD -i ${bridge} -j ACCEPT
   ensure_rule FORWARD -o ${bridge} -j ACCEPT
   ensure_rule FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
@@ -193,6 +199,9 @@ if [ "$run" = "true" ]; then
   # partial setup still cleans up cleanly. The immutable-bit cleanup
   # replaces the same step the upstream 'run-nspawn' helper did on
   # teardown.
+
+  # Todo: all networking cleanup logic should be moved to the setup.sh script. Invoke
+  # that script to perform cleanup.
   cleanup() {
     sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true
     remove_rule FORWARD -i ${bridge} -j ACCEPT

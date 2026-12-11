@@ -89,6 +89,8 @@ let
         '';
       };
 
+      # Todo: add the 'host-firewall-management' config options.
+
       packages = mkOption {
         type = types.functionTo (types.listOf types.package);
         default = ps: [ ];
