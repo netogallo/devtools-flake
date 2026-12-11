@@ -433,6 +433,13 @@ let
   # is a 'writeShellApplication' (a directory with 'bin/<name>'), so
   # it is referenced by absolute path inside the launcher script rather
   # than as an 'app.program' (which must be a single store path).
+  #
+  # The setup script owns all host-side networking for the sandbox:
+  # the 'br<vlan>' bridge, ip forwarding and the forwarding/masquerading
+  # firewall rules (installed in a dedicated per-sandbox chain, see
+  # sandbox/setup.sh). The firewall backend is selected at runtime
+  # (nft when the kernel exposes nf_tables, iptables otherwise), so
+  # both tools are shipped and the script probes which to use.
   setup-sandbox = pkgs.writeShellApplication {
     name = "setup-${sandbox-name}";
     runtimeInputs = with pkgs; [
@@ -441,7 +448,25 @@ let
     ];
     meta.description = "Setup scripts for the '${sandbox-name}' sandbox container.";
     text = template ./setup.sh {
-      inherit sandbox-name bridge ipv4-subnet;
+      inherit sandbox-name bridge ipv4-subnet bridge-ip;
+      # Dedicated per-sandbox firewall chain/table holding all of this
+      # sandbox's rules (see sandbox/setup.sh). nft table names have no
+      # length limit, so the full 'devtools-<sandbox-name>' identifier
+      # is used for the nft backend.
+      chain-name = "devtools-${sandbox-name}";
+      # iptables limits chain names to 28 characters, so the per-sandbox
+      # chain name is truncated for the iptables backend. 'substring'
+      # returns the whole string when it is shorter than the length.
+      chain-name-iptables = builtins.substring 0 28 "devtools-${sandbox-name}";
+      # Network setup tools, pulled from nixpkgs so the setup script is
+      # self-contained (mirroring sandbox/launch.sh). 'ip' creates the
+      # bridge and assigns its gateway address; 'iptables' installs the
+      # forwarding/masquerading rules (legacy backend); 'nft' is the
+      # preferred backend; 'sysctl' enables/disables ip forwarding.
+      ip = lib.getExe' pkgs.iproute2 "ip";
+      iptables = lib.getExe' pkgs.iptables "iptables";
+      nft = lib.getExe' pkgs.nftables "nft";
+      sysctl = lib.getExe' pkgs.procps "sysctl";
     };
   };
   setup-app = lib.getExe setup-sandbox;
@@ -468,8 +493,6 @@ let
       container-workspace-dir
       source-config
       setup-app
-      ipv4-subnet
-      bridge-ip
       ;
     # Template substitution requires strings; the mapped uid/gid are
     # integers (see 'mapped-user-uid'/'mapped-user-gid' above) so they
@@ -480,6 +503,10 @@ let
     # root (uid 0) maps to this host uid, so the launcher chowns the
     # root filesystem to it before booting (see sandbox/launch.sh).
     private-users-base = toString private-users-base;
+    # Whether the launch script should delegate the host-side
+    # networking (bridge, forwarding, firewall) to the setup script.
+    # 'boolString' yields the literal 'true'/'false' the shell tests.
+    host-firewall-management-enable = lib.boolToString sandbox-config.host-firewall-management.enable;
     bash = pkgs.bash;
     docopts = pkgs.docopts;
 
@@ -491,17 +518,12 @@ let
     bindfs = "${pkgs.bindfs}/bin/bindfs";
     fusermount = lib.getExe' pkgs.fuse3 "fusermount3";
     mountpoint = lib.getExe' pkgs.util-linux "mountpoint";
-    # Network setup tools, pulled from nixpkgs so the launcher is
-    # self-contained (mirroring 'sandbox/launch-qemu.sh'). 'ip' creates
-    # the bridge and assigns its gateway address (replacing the bridge
-    # that the upstream 'run-nspawn' helper used to create);
-    # 'iptables' installs the forwarding/masquerading rules (mirroring
-    # 'sandbox/setup.sh'); 'sysctl' enables ip forwarding. 'chattr'
-    # clears the immutable bit on 'var/empty' on teardown, replacing
-    # the cleanup 'run-nspawn' did so the root directory can be removed.
-    ip = lib.getExe' pkgs.iproute2 "ip";
-    iptables = lib.getExe' pkgs.iptables "iptables";
-    sysctl = lib.getExe' pkgs.procps "sysctl";
+    # 'chattr' clears the immutable bit on 'var/empty' on teardown,
+    # replacing the cleanup 'run-nspawn' did so the root directory can
+    # be removed. The host-side networking tools ('ip', 'iptables',
+    # 'nft', 'sysctl') are no longer referenced here: the launch script
+    # delegates all networking setup/teardown to the setup script
+    # (see 'setup-sandbox' above), which ships those tools itself.
     chattr = lib.getExe' pkgs.e2fsprogs "chattr";
   });
 

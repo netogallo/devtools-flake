@@ -111,59 +111,23 @@ if [ "$run" = "true" ]; then
   # pair that systemd-nspawn itself creates when given
   # '--network-bridge=br<vlan>' (see sandbox/setup-nspawn.nix). The
   # bridge, the gateway address, ip forwarding and the
-  # forwarding/masquerading rules are set up here before the container
-  # boots and torn down on exit. This replaces the bridge that the
-  # upstream 'run-nspawn' helper used to create (and which it created
-  # as host root, denying the user-namespaced container any network
+  # forwarding/masquerading rules are set up by the sandbox's setup
+  # script (sandbox/setup.sh) before the container boots and torn down
+  # again on exit. This replaces the bridge that the upstream
+  # 'run-nspawn' helper used to create (and which it created as host
+  # root, denying the user-namespaced container any network
   # administration). Everything runs as root (the container is run as
-  # root below) so the bridge can be created and the firewall modified.
-  # 'ensure_rule'/'remove_rule' idempotently add or remove an iptables
-  # rule, mirroring 'sandbox/setup.sh'.
-  ensure_rule() {
-    if ! sudo ${iptables} -C "$@" >/dev/null 2>&1; then
-      sudo ${iptables} -I "$@"
-    fi
-  }
-  remove_rule() {
-    if sudo ${iptables} -C "$@" >/dev/null 2>&1; then
-      sudo ${iptables} -D "$@"
-    fi
-  }
-
-  # Todo: all networking setup should be moved to the setup.sh script
-  # call that script to perform the setup. Networking setup should
-  # only happen if 'host-firewall-management' is enabled.
-  # Create the bridge for the vlan if it does not exist yet, assign it
-  # the gateway address ('.254') and bring it up. The bridge is shared
-  # across containers on the same vlan, so it is created idempotently
-  # and only removed on teardown if no interfaces are left attached to
-  # it (another container on the same vlan may still be running).
-  if ! sudo ${ip} link show ${bridge} >/dev/null 2>&1; then
-    sudo ${ip} link add ${bridge} type bridge
+  # root below) so the setup script can create the bridge and modify
+  # the firewall.
+  #
+  # The setup is only performed when 'host-firewall-management' is
+  # enabled (the default, see sandbox/config.nix). When it is disabled
+  # the launch script assumes the host-side networking is managed
+  # externally: it neither creates the bridge nor installs any firewall
+  # rule, so the bridge must already exist when the container boots.
+  if [ "${host-firewall-management-enable}" = "true" ]; then
+    sudo "${setup-app}" nat activate
   fi
-  sudo ${ip} addr add ${bridge-ip}/24 dev ${bridge} 2>/dev/null || true
-  sudo ${ip} link set ${bridge} up
-
-  # Enable ip forwarding so the bridge can act as the container's
-  # gateway. The container's network is otherwise isolated.
-  sudo ${sysctl} -w net.ipv4.ip_forward=1 >/dev/null
-
-  # Let the container's traffic leave through the host's interfaces,
-  # let the replies come back in, and masquerade the subnet so replies
-  # find their way back through the host. 'FORWARD -o ${bridge} -j
-  # ACCEPT' additionally allows new inbound connections to the
-  # container, which is what the port-forwarding DNAT rules installed
-  # by systemd-nspawn's '--port' option (see sandbox/setup-nspawn.nix)
-  # rely on: without it, DNATed SYN packets matching no other rule are
-  # dropped whenever the host's FORWARD policy is not ACCEPT. Mirrors
-  # the same rule in 'sandbox/launch-qemu.sh'.
-
-  # Todo: all firewall related setup should live in setup.sh. This script
-  # should invoke that script to activate/deactivate said setup.
-  ensure_rule FORWARD -i ${bridge} -j ACCEPT
-  ensure_rule FORWARD -o ${bridge} -j ACCEPT
-  ensure_rule FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-  ensure_rule POSTROUTING -t nat -s ${ipv4-subnet} ! -o ${bridge} -j MASQUERADE
 
   # The container runs inside its own user namespace with
   # '--private-users=<base>:65536'; the container's root (uid 0) maps
@@ -192,34 +156,23 @@ if [ "$run" = "true" ]; then
   sudo chown -R ${private-users-base}:${private-users-base} "${container-root-dir}"
 
   # Teardown runs on exit, after the container has shut down: unmount
-  # the bindfs workspace, remove the firewall rules, clear the
-  # immutable bit NixOS sets on 'var/empty' (so the root directory can
-  # be removed by a later '--delete') and, if it was the last port on
-  # the bridge, delete the bridge too. Each step is best-effort so a
-  # partial setup still cleans up cleanly. The immutable-bit cleanup
+  # the bindfs workspace, tear down the host-side networking through
+  # the setup script (which removes the firewall rules and deletes the
+  # bridge if no other interface is still attached to it) and clear
+  # the immutable bit NixOS sets on 'var/empty' (so the root directory
+  # can be removed by a later '--delete'). Each step is best-effort so
+  # a partial setup still cleans up cleanly. The immutable-bit cleanup
   # replaces the same step the upstream 'run-nspawn' helper did on
-  # teardown.
-
-  # Todo: all networking cleanup logic should be moved to the setup.sh script. Invoke
-  # that script to perform cleanup.
+  # teardown. The networking teardown is only performed when
+  # 'host-firewall-management' is enabled, mirroring the activate step
+  # above; the call is best-effort so a failed activate does not
+  # prevent the rest of the cleanup from running.
   cleanup() {
     sudo ${fusermount} -u "${container-workspace-dir}" 2>/dev/null || true
-    remove_rule FORWARD -i ${bridge} -j ACCEPT
-    remove_rule FORWARD -o ${bridge} -j ACCEPT
-    remove_rule FORWARD -o ${bridge} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-    remove_rule POSTROUTING -t nat -s ${ipv4-subnet} ! -o ${bridge} -j MASQUERADE
-    sudo ${chattr} -i "${container-root-dir}/var/empty" 2>/dev/null || true
-    # Remove the bridge only if no other interface is still attached
-    # to it (another container on the same vlan may still be running).
-    # 'ip link show master' prints nothing when the bridge has no
-    # ports left. systemd-nspawn removes its own veth on exit, so this
-    # only catches interfaces left by other launches.
-    if sudo ${ip} link show master ${bridge} 2>/dev/null | grep -q .; then
-      :
-    else
-      sudo ${ip} link set ${bridge} down 2>/dev/null || true
-      sudo ${ip} link del ${bridge} 2>/dev/null || true
+    if [ "${host-firewall-management-enable}" = "true" ]; then
+      sudo "${setup-app}" nat deactivate 2>/dev/null || true
     fi
+    sudo ${chattr} -i "${container-root-dir}/var/empty" 2>/dev/null || true
   }
   trap cleanup EXIT
 

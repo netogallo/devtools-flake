@@ -89,7 +89,53 @@ let
         '';
       };
 
-      # Todo: add the 'host-firewall-management' config options.
+      # Whether the sandbox's launch script should automatically set up
+      # (and tear down) the host-side networking required by the
+      # sandbox: the 'br<vlan>' bridge, ip forwarding and the
+      # forwarding/masquerading firewall rules that ferry traffic
+      # between the sandbox and the internet. The work is delegated to
+      # the sandbox's setup script (see sandbox/setup.sh), which is
+      # invoked with 'nat activate' before the container boots and
+      # 'nat deactivate' on teardown.
+      #
+      # When disabled the launch script assumes the host-side
+      # networking is managed externally: it neither creates the bridge
+      # nor installs any firewall rule, so the bridge (and the
+      # forwarding it relies on) must already exist when the container
+      # boots. This is useful when several sandboxes share a bridge
+      # managed by a single setup invocation, or when the host's
+      # networking is orchestrated by an external tool (e.g. NixOS'
+      # 'networking' module) and the sandbox must not mutate it.
+      host-firewall-management = mkOption {
+        type = types.submodule {
+          options = {
+            enable = mkOption {
+              type = types.bool;
+              default = true;
+              description = ''
+                Whether the sandbox's launch script automatically adds
+                (and removes) the host-side networking required by the
+                sandbox: the 'br<vlan>' bridge, ip forwarding and the
+                forwarding/masquerading firewall rules used to ferry
+                traffic to/from the sandbox and the internet. When
+                enabled the launch script delegates the work to the
+                sandbox's setup script (see sandbox/setup.sh) through
+                'nat activate'/'nat deactivate'. When disabled the
+                host-side networking must be managed externally.
+              '';
+            };
+          };
+        };
+        default = { enable = true; };
+        description = ''
+          Configuration of the host-side networking management
+          performed by the sandbox's launch script. When enabled, the
+          launch script delegates the bridge, forwarding and firewall
+          setup and teardown to the sandbox's setup script
+          (see sandbox/setup.sh); when disabled, the host-side
+          networking is expected to be managed externally.
+        '';
+      };
 
       packages = mkOption {
         type = types.functionTo (types.listOf types.package);

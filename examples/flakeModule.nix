@@ -108,10 +108,11 @@ in
         { host-port = 5788; guest-port = 5788; protocol = "tcp"; }
       ];
       host-firewall-management = {
-
-        # Todo: this option controlls wether the sandbox's launch
-        # script automatically adds the necessary firewall rules
-        # to ferry traffic to/from the sandbox and the internet.
+        # Whether the sandbox's launch script automatically adds the
+        # necessary firewall rules to ferry traffic to/from the sandbox
+        # and the internet. When enabled (the default) the launch
+        # script delegates the bridge and firewall setup/teardown to
+        # the sandbox's setup script (see sandbox/setup.sh).
         enable = true;
       };
       nixos-modules = [
